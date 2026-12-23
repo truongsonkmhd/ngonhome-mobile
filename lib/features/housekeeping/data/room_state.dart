@@ -16,7 +16,7 @@ enum RoomOutKind {
 typedef RoomOut = ({RoomOutKind kind, DateTime at, int minutes});
 
 /// Thứ tự khai báo là thứ tự xếp thẻ trong một cơ sở.
-enum RoomState { dirty, soon, occupied, clean }
+enum RoomState { dirty, cleaning, soon, occupied, clean }
 
 const _soonStep = Duration(minutes: 5);
 const _soonWindow = Duration(minutes: 20);
@@ -69,11 +69,16 @@ RoomOut? roomOutOf(
   return null;
 }
 
-/// Trạng thái hiện trên thẻ. Bỏ phòng khoá trước khi gọi.
-RoomState roomStateOf(HousekeepingRoom room, RoomOut? out) {
+/// Trạng thái hiện trên thẻ. Bỏ phòng khoá trước khi gọi. [cleaning]: có việc
+/// dọn hôm nay đang làm, chỉ xét khi phòng bẩn.
+RoomState roomStateOf(
+  HousekeepingRoom room,
+  RoomOut? out, {
+  bool cleaning = false,
+}) {
   if (room.status == HousekeepingStatus.dirty ||
       out?.kind == RoomOutKind.gone) {
-    return RoomState.dirty;
+    return cleaning ? RoomState.cleaning : RoomState.dirty;
   }
   if (out?.kind == RoomOutKind.soon) return RoomState.soon;
   return room.occupied ? RoomState.occupied : RoomState.clean;

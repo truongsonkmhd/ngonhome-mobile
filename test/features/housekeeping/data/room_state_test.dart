@@ -171,5 +171,16 @@ void main() {
       final out = roomOutOf(_dirty, [_row(_at(7, 10))], _now);
       expect(roomStateOf(_dirty, out), RoomState.dirty);
     });
+
+    test('D1: có người dọn thì Đang dọn, chỉ khi phòng bẩn', () {
+      expect(roomStateOf(_dirty, null, cleaning: true), RoomState.cleaning);
+      expect(roomStateOf(_room(), gone, cleaning: true), RoomState.cleaning);
+      expect(roomStateOf(_room(), soon, cleaning: true), RoomState.soon);
+      expect(roomStateOf(_room(), null, cleaning: true), RoomState.clean);
+      expect(
+        roomStateOf(_room(occupied: true), null, cleaning: true),
+        RoomState.occupied,
+      );
+    });
   });
 }

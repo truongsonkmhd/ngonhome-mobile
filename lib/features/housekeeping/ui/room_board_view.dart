@@ -7,9 +7,11 @@ import '../../../core/ui/facility_button.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
+import '../data/cleaning_task.dart';
+import '../data/food.dart';
 import '../data/housekeeping_repository.dart';
 import '../data/housekeeping_room.dart';
-import '../data/room_state.dart';
+import 'food_dialog.dart';
 import 'room_board_controller.dart';
 import 'room_board_filter.dart';
 import 'room_card.dart';
@@ -108,49 +110,129 @@ class _RoomBoardPanelState extends State<RoomBoardPanel>
     super.dispose();
   }
 
-  Future<void> _report(RoomEntry entry) async {
-    final room = entry.room;
-    final target = entry.state == RoomState.dirty
-        ? HousekeepingStatus.clean
-        : HousekeepingStatus.dirty;
+  /// Mở một hộp ghi cho [room] rồi báo kết quả. Mọi lần gửi trong hộp phải đi
+  /// qua `write`.
+  Future<void> _openDialog<T extends Object>(
+    HousekeepingRoom room, {
+    required Widget Function(
+      String? facilityName,
+      Future<T> Function(Future<T> Function() call) write,
+    )
+    builder,
+    required String Function(T result) resultText,
+  }) async {
     final facilityName = _controller.hasManyFacilities
         ? _controller.facilityName(room.facilityId)
         : null;
-    final repository = widget.repository;
     var sent = false;
-    final result = await showDialog<HousekeepingResult>(
+    Future<T> write(Future<T> Function() call) async {
+      sent = true;
+      try {
+        return await call();
+      } on ApiException catch (e) {
+        // Màn sắp bị gỡ, không tải lại bằng phiên đã đổi
+        if (e.code == 'SESSION_CHANGED') sent = false;
+        rethrow;
+      }
+    }
+
+    final result = await showDialog<T>(
       context: context,
       // Phiên kết thúc thì hộp mất theo Navigator của các màn sau đăng nhập
       useRootNavigator: false,
       barrierDismissible: false,
-      builder: (_) => StatusDialog(
-        room: room,
-        target: target,
-        facilityName: facilityName,
-        send: (idempotencyKey) async {
-          sent = true;
-          try {
-            return await repository.setStatus(
-              roomId: room.roomId,
-              target: target,
-              idempotencyKey: idempotencyKey,
-            );
-          } on ApiException catch (e) {
-            // Màn sắp bị gỡ, không tải lại bằng phiên đã đổi
-            if (e.code == 'SESSION_CHANGED') sent = false;
-            rethrow;
-          }
-        },
-      ),
+      builder: (_) => builder(facilityName, write),
     );
     if (!mounted) return;
     if (sent) _controller.onStatusSent(room.roomId);
     if (result == null) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(statusResultText(room.roomCode, result))),
-      );
+      ..showSnackBar(SnackBar(content: Text(resultText(result))));
+  }
+
+  Future<void> _report(RoomEntry entry) {
+    final room = entry.room;
+    final target = entry.needsCleaning
+        ? HousekeepingStatus.clean
+        : HousekeepingStatus.dirty;
+    final repository = widget.repository;
+    return _openDialog<HousekeepingResult>(
+      room,
+      builder: (facilityName, write) => StatusDialog(
+        room: room,
+        target: target,
+        facilityName: facilityName,
+        send: (idempotencyKey) => write(
+          () => repository.setStatus(
+            roomId: room.roomId,
+            target: target,
+            idempotencyKey: idempotencyKey,
+          ),
+        ),
+      ),
+      resultText: (result) => statusResultText(room.roomCode, result),
+    );
+  }
+
+  Future<void> _start(HousekeepingRoom room, CleaningTask task) {
+    final repository = widget.repository;
+    return _openDialog<bool>(
+      room,
+      builder: (facilityName, write) => StartCleaningDialog(
+        roomCode: room.roomCode,
+        facilityName: facilityName,
+        send: (idempotencyKey) => write(() async {
+          await repository.startCleaning(task, idempotencyKey: idempotencyKey);
+          return true;
+        }),
+      ),
+      resultText: (_) => 'Đã bắt đầu dọn phòng ${room.roomCode}',
+    );
+  }
+
+  Future<void> _reportFood(HousekeepingRoom room, String? current) {
+    final repository = widget.repository;
+    return _openDialog<FoodResult>(
+      room,
+      builder: (facilityName, write) => FoodDialog(
+        roomCode: room.roomCode,
+        facilityName: facilityName,
+        current: current,
+        loadItems: repository.foodItems,
+        send: (note, idempotencyKey) => write(
+          () => repository.reportFood(
+            roomId: room.roomId,
+            note: note,
+            idempotencyKey: idempotencyKey,
+          ),
+        ),
+      ),
+      resultText: (result) => result.changed
+          ? 'Đã ghi đồ ăn của khách ở phòng ${room.roomCode}'
+          : 'Phòng ${room.roomCode} đã có đúng ghi chú này, không đổi gì',
+    );
+  }
+
+  Future<void> _clearFood(HousekeepingRoom room, String note) {
+    final repository = widget.repository;
+    return _openDialog<FoodResult>(
+      room,
+      builder: (facilityName, write) => ClearFoodDialog(
+        roomCode: room.roomCode,
+        facilityName: facilityName,
+        note: note,
+        send: (idempotencyKey) => write(
+          () => repository.clearFood(
+            roomId: room.roomId,
+            idempotencyKey: idempotencyKey,
+          ),
+        ),
+      ),
+      resultText: (result) => result.changed
+          ? 'Đã xử lý đồ ăn ở phòng ${room.roomCode}'
+          : 'Phòng ${room.roomCode} không còn ghi chú đồ ăn',
+    );
   }
 
   @override
@@ -183,6 +265,12 @@ class _RoomBoardPanelState extends State<RoomBoardPanel>
                 text:
                     'Chưa tải được giờ trả phòng. '
                     'Phòng khách vừa trả có thể chưa hiện Bẩn.',
+              ),
+            if (c.tasksMissing)
+              const WarningBanner(
+                text:
+                    'Chưa tải được việc dọn. '
+                    'Phòng đang có người dọn có thể vẫn hiện Bẩn.',
               ),
             Expanded(
               child: RefreshIndicator(
@@ -255,15 +343,23 @@ class _RoomBoardPanelState extends State<RoomBoardPanel>
             ),
           );
         }
+        final startable = entry.startable;
+        final food = entry.food;
         return RoomCard(
           // Đổi thứ tự giữa lúc chạm thì lần chạm không rơi vào phòng khác
           key: ValueKey(entry.room.roomId),
           entry: entry,
-          showButton: entry.state == RoomState.dirty
-              ? c.canMarkClean
-              : c.canMarkDirty,
           updating: c.isUpdating(entry.room.roomId),
-          onReport: () => _report(entry),
+          onStart: c.canMarkClean && startable != null
+              ? () => _start(entry.room, startable)
+              : null,
+          onReport: (entry.needsCleaning ? c.canMarkClean : c.canMarkDirty)
+              ? () => _report(entry)
+              : null,
+          onFood: c.canMarkClean ? () => _reportFood(entry.room, food) : null,
+          onClearFood: c.canMarkClean && food != null
+              ? () => _clearFood(entry.room, food)
+              : null,
         );
       },
     );

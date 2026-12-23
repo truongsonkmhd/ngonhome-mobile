@@ -495,6 +495,7 @@ void main() {
       expect(app.server.requests.skip(before).map((r) => r.url.path), [
         roomsPath,
         schedulePath,
+        cleaningTasksPath,
       ]);
       expect(app.lastQuery['fromTime'], '00:00');
 

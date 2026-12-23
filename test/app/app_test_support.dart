@@ -13,6 +13,7 @@ import '../core/support/fake_server.dart';
 const schedulePath = '/api/checkout-schedule';
 const facilitiesPath = '/api/facilities';
 const roomsPath = '/api/housekeeping/rooms';
+const cleaningTasksPath = '/api/cleaning-tasks';
 
 /// Báo sạch, báo bẩn phòng 301. Máy chủ giả nhận lệnh nhưng không đổi phòng.
 const statusPath = '/api/rooms/301/housekeeping-status';
@@ -70,6 +71,7 @@ class TestApp {
           ],
         }),
       ),
+      cleaningTasksPath: _authed((_, _) => jsonResponse({'items': <Object>[]})),
       statusPath: _authed(
         (_, r) => jsonResponse({
           'roomId': 301,

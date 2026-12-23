@@ -47,15 +47,21 @@ class ApiClient {
   /// khác thì người gọi quyết định gửi lại bằng đúng [idempotencyKey] này.
   Future<Object?> put(
     String path, {
+    Map<String, String>? query,
     required Object body,
     required String idempotencyKey,
   }) => _call(
     'PUT',
     path,
+    query: query,
     body: body,
     idempotencyKey: idempotencyKey,
     session: _session,
   );
+
+  /// Lệnh xoá, không thân. Luật gửi lại như [put].
+  Future<Object?> delete(String path, {required String idempotencyKey}) =>
+      _call('DELETE', path, idempotencyKey: idempotencyKey, session: _session);
 
   Future<Object?> _call(
     String method,

@@ -7,6 +7,7 @@ import '../../../core/time/vietnam_time.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
+import '../data/cleaning_task.dart';
 import '../data/housekeeping_repository.dart';
 import '../data/housekeeping_room.dart';
 import '../data/room_state.dart';
@@ -18,23 +19,31 @@ class RoomEntry {
     required this.room,
     required this.state,
     required this.reason,
+    this.startable,
   });
 
   factory RoomEntry.of(
     HousekeepingRoom room,
     List<CheckoutScheduleRow> rows,
-    DateTime now,
-  ) {
+    Iterable<CleaningTask> tasks,
+    DateTime now, {
+    bool canStart = true,
+  }) {
     final out = roomOutOf(room, rows, now);
-    final state = roomStateOf(room, out);
+    final work = roomWorkOf(tasks);
+    final state = roomStateOf(room, out, cleaning: work.cleaning);
+    final cleanerName = work.cleanerName;
     return RoomEntry(
       room: room,
       state: state,
+      startable: canStart && state == RoomState.dirty ? work.startable : null,
       reason: switch (state) {
         // Khách trả sớm thì giờ trả còn phía trước, không ghi là đã tới giờ
         RoomState.dirty when out != null && !out.at.isAfter(now) =>
           'Đã tới giờ out ${formatVietnamTime(out.at)}, chờ dọn',
         RoomState.dirty => 'Chờ dọn',
+        RoomState.cleaning =>
+          cleanerName == null ? 'Đang dọn phòng' : '$cleanerName đang dọn',
         RoomState.soon =>
           'Khách out sau ${out!.minutes} phút (${formatVietnamTime(out.at)})',
         RoomState.occupied => 'Khách đang ở',
@@ -49,6 +58,13 @@ class RoomEntry {
   /// Dòng lý do trên thẻ.
   final String reason;
 
+  /// Việc để gửi khi bấm "Bắt đầu dọn", null thì không có nút.
+  final CleaningTask? startable;
+
+  /// Bẩn, kể cả khi đang có người dọn: báo sạch được, không báo bẩn.
+  bool get needsCleaning =>
+      state == RoomState.dirty || state == RoomState.cleaning;
+
   /// Ghi chú đồ ăn, null khi không có.
   String? get food {
     final note = room.foodNote?.trim();
@@ -59,12 +75,14 @@ class RoomEntry {
     RoomChip.all => true,
     RoomChip.dirty => state == RoomState.dirty,
     RoomChip.soon => state == RoomState.soon,
+    RoomChip.cleaning => state == RoomState.cleaning,
     RoomChip.clean => state == RoomState.clean,
     RoomChip.food => food != null,
   };
 }
 
-/// Các phòng của một cơ sở. [total] và [dirty] tính cả cơ sở, không theo chip.
+/// Các phòng của một cơ sở. [total] và [dirty] tính cả cơ sở, không theo chip;
+/// [dirty] không tính phòng đang dọn.
 typedef RoomGroup = ({
   int facilityId,
   int total,
@@ -107,8 +125,9 @@ class RoomBoard {
 
 typedef _Query = ({DateTime date, int? facilityId});
 
-/// Tải và giữ danh sách phòng cùng giờ trả hôm nay. Mỗi lần tải có số thứ tự:
-/// chỉ lần sau cùng được đổi trạng thái, kết quả lẫn lỗi về muộn đều bị bỏ.
+/// Tải và giữ danh sách phòng cùng giờ trả, việc dọn hôm nay. Mỗi lần tải có số
+/// thứ tự: chỉ lần sau cùng được đổi trạng thái, kết quả lẫn lỗi về muộn đều bị
+/// bỏ.
 class RoomBoardController extends ChangeNotifier {
   RoomBoardController({
     required this._repository,
@@ -134,6 +153,8 @@ class RoomBoardController extends ChangeNotifier {
   List<HousekeepingRoom>? _rooms;
   ({DateTime date, List<CheckoutScheduleRow> rows})? _outs;
   bool _outsFailed = false;
+  ({DateTime date, List<CleaningTask> items})? _tasks;
+  bool _tasksFailed = false;
   DateTime? _loadedAt;
   Object? _error;
   bool _refreshFailed = false;
@@ -171,8 +192,20 @@ class RoomBoardController extends ChangeNotifier {
     if (rooms == null) return null;
     final now = _now();
     final rows = _outsOn(now) ?? const <CheckoutScheduleRow>[];
+    final tasks = <int, List<CleaningTask>>{};
+    for (final task in _tasksOn(now) ?? const <CleaningTask>[]) {
+      tasks.putIfAbsent(task.roomId, () => []).add(task);
+    }
     return RoomBoard._([
-      for (final room in rooms) RoomEntry.of(room, rows, now),
+      for (final room in rooms)
+        RoomEntry.of(
+          room,
+          rows,
+          tasks[room.roomId] ?? const [],
+          now,
+          // Việc của lần tải trước có thể mang phiên bản cũ
+          canStart: !_tasksFailed,
+        ),
     ], _filter.chip);
   }
 
@@ -187,6 +220,19 @@ class RoomBoardController extends ChangeNotifier {
   bool get outsMissing =>
       _rooms != null &&
       (_outsFailed || (_pending == null && _outsOn(_now()) == null));
+
+  /// Việc dọn của ngày khác thì không dùng.
+  List<CleaningTask>? _tasksOn(DateTime now) {
+    final tasks = _tasks;
+    return tasks != null && tasks.date == vietnamToday(now)
+        ? tasks.items
+        : null;
+  }
+
+  /// Như [outsMissing], với việc dọn.
+  bool get tasksMissing =>
+      _rooms != null &&
+      (_tasksFailed || (_pending == null && _tasksOn(_now()) == null));
 
   /// Câu lỗi khi không có gì để hiện.
   String? get error {
@@ -317,8 +363,25 @@ class RoomBoardController extends ChangeNotifier {
   static bool _isSessionChanged(Object? error) =>
       error is ApiException && error.code == 'SESSION_CHANGED';
 
+  /// Việc của lần tải trước, giữ tạm khi lần này lỗi. Phòng đã đổi trạng thái
+  /// thì bỏ: có thể đã có người báo sạch, giữ lại là "Đang dọn" giả.
+  List<CleaningTask> _stillValid(
+    List<CleaningTask> tasks,
+    List<HousekeepingRoom> loaded,
+  ) {
+    final before = {for (final r in _rooms ?? loaded) r.roomId: r.changedAt};
+    final same = {
+      for (final r in loaded)
+        if (before[r.roomId] == r.changedAt) r.roomId,
+    };
+    return [
+      for (final task in tasks)
+        if (same.contains(task.roomId)) task,
+    ];
+  }
+
   Future<void> _fetch(_Query query, int sequence) async {
-    final (rooms, outs) = await (
+    final (rooms, outs, tasks) = await (
       _attempt(_repository.rooms(facilityId: query.facilityId)),
       _attempt(
         _schedules.get(
@@ -331,21 +394,37 @@ class RoomBoardController extends ChangeNotifier {
           ),
         ),
       ),
+      _attempt(
+        _repository.cleaningTasks(
+          date: query.date,
+          facilityId: query.facilityId,
+        ),
+      ),
     ).wait;
     if (_disposed || sequence != _sequence) return;
 
     final loaded = rooms.value;
     final schedule = outs.value;
+    final work = tasks.value;
     final failure = rooms.error;
-    if (_isSessionChanged(failure) || _isSessionChanged(outs.error)) {
+    if ([failure, outs.error, tasks.error].any(_isSessionChanged)) {
       // Phiên đã đổi, router sẽ chuyển màn
     } else if (loaded != null) {
+      final previous = _tasks;
+      if (work == null && previous != null) {
+        _tasks = (
+          date: previous.date,
+          items: _stillValid(previous.items, loaded),
+        );
+      }
       _rooms = [
         for (final room in loaded)
           if (!room.salesSuspended) room,
       ];
       _outsFailed = schedule == null;
       if (schedule != null) _outs = (date: query.date, rows: schedule.rows);
+      _tasksFailed = work == null;
+      if (work != null) _tasks = (date: query.date, items: work);
       _loadedAt = _now();
       _error = null;
       _refreshFailed = false;
@@ -367,6 +446,8 @@ class RoomBoardController extends ChangeNotifier {
     _rooms = null;
     _outs = null;
     _outsFailed = false;
+    _tasks = null;
+    _tasksFailed = false;
     _loadedAt = null;
     _refreshFailed = false;
   }

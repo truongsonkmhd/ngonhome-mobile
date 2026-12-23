@@ -5,22 +5,31 @@ import '../../../core/time/vietnam_time.dart';
 import '../data/room_state.dart';
 import 'room_board_controller.dart';
 
-/// Thẻ một phòng. Phần chữ đọc liền thành một, nút là một mục riêng.
+/// Thẻ một phòng. Phần chữ đọc liền thành một, mỗi nút là một mục riêng. Hàm
+/// nào null thì không có nút đó.
 class RoomCard extends StatelessWidget {
   const RoomCard({
     super.key,
     required this.entry,
-    required this.showButton,
     required this.updating,
-    required this.onReport,
+    this.onStart,
+    this.onReport,
+    this.onFood,
+    this.onClearFood,
   });
 
   final RoomEntry entry;
-  final bool showButton;
 
-  /// Đã gửi lệnh ghi, danh sách chưa tải lại xong.
+  /// Đã gửi lệnh ghi, danh sách chưa tải lại xong: khoá mọi nút.
   final bool updating;
-  final VoidCallback onReport;
+  final VoidCallback? onStart;
+
+  /// Báo sạch hoặc báo bẩn, tuỳ trạng thái phòng.
+  final VoidCallback? onReport;
+
+  /// Báo hoặc sửa đồ ăn.
+  final VoidCallback? onFood;
+  final VoidCallback? onClearFood;
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +86,7 @@ class RoomCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (showButton) _button(),
+              ..._buttons(),
             ],
           ),
         ),
@@ -85,22 +94,61 @@ class RoomCard extends StatelessWidget {
     );
   }
 
-  Widget _button() {
-    final dirty = entry.state == RoomState.dirty;
-    final label = updating
-        ? 'Đang cập nhật…'
-        : dirty
-        ? 'Đã dọn xong'
-        : 'Báo bẩn';
-    final child = Text(
+  List<Widget> _buttons() {
+    final onStart = this.onStart;
+    final onReport = this.onReport;
+    final onFood = this.onFood;
+    final onClearFood = this.onClearFood;
+    VoidCallback? enabled(VoidCallback action) => updating ? null : action;
+    return [
+      if (onStart != null)
+        OutlinedButton(
+          onPressed: enabled(onStart),
+          child: _label('Bắt đầu dọn'),
+        ),
+      if (onReport != null)
+        if (entry.needsCleaning)
+          FilledButton(
+            onPressed: enabled(onReport),
+            child: _label('Đã dọn xong', showsProgress: true),
+          )
+        else
+          OutlinedButton(
+            onPressed: enabled(onReport),
+            child: _label('Báo bẩn', showsProgress: true),
+          ),
+      if (onFood != null || onClearFood != null)
+        Wrap(
+          spacing: 8,
+          children: [
+            if (onFood != null)
+              TextButton.icon(
+                onPressed: enabled(onFood),
+                icon: const Icon(Icons.restaurant_outlined),
+                label: _label(
+                  entry.food == null ? 'Báo có đồ ăn' : 'Sửa đồ ăn',
+                  // Chỉ một chỗ trên thẻ báo đang cập nhật
+                  showsProgress: onReport == null,
+                ),
+              ),
+            if (onClearFood != null)
+              TextButton.icon(
+                onPressed: enabled(onClearFood),
+                icon: const Icon(Icons.check),
+                label: _label('Đã xử lý đồ ăn'),
+              ),
+          ],
+        ),
+    ];
+  }
+
+  Widget _label(String action, {bool showsProgress = false}) {
+    final label = updating && showsProgress ? 'Đang cập nhật…' : action;
+    return Text(
       label,
       semanticsLabel: '$label, phòng ${entry.room.roomCode}',
       textAlign: TextAlign.center,
     );
-    final onPressed = updating ? null : onReport;
-    return dirty
-        ? FilledButton(onPressed: onPressed, child: child)
-        : OutlinedButton(onPressed: onPressed, child: child);
   }
 }
 
@@ -117,6 +165,12 @@ class _StateBadge extends StatelessWidget {
         AppColors.errorText,
         AppColors.errorBackground,
         AppColors.errorBorder,
+      ),
+      RoomState.cleaning => (
+        'Đang dọn',
+        AppColors.infoText,
+        AppColors.infoBackground,
+        AppColors.infoBorder,
       ),
       RoomState.soon => (
         'Sắp bẩn',

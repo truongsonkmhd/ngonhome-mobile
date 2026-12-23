@@ -3,6 +3,7 @@ enum RoomChip {
   all('Tất cả', 'Không có phòng'),
   dirty('Bẩn', 'Không có phòng bẩn'),
   soon('Sắp bẩn', 'Không có phòng sắp bẩn'),
+  cleaning('Đang dọn', 'Không có phòng đang dọn'),
   clean('Sạch', 'Không có phòng sạch trống'),
   food('Có đồ ăn', 'Không có phòng có đồ ăn');
 

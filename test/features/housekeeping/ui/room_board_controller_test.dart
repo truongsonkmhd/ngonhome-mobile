@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngonhome_mobile/core/api/api_error.dart';
 import 'package:ngonhome_mobile/features/checkout_schedule/data/checkout_schedule.dart';
+import 'package:ngonhome_mobile/features/housekeeping/data/cleaning_task.dart';
 import 'package:ngonhome_mobile/features/housekeeping/data/housekeeping_room.dart';
 import 'package:ngonhome_mobile/features/housekeeping/data/room_state.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_board_controller.dart';
@@ -432,6 +433,168 @@ void main() {
       gates[1].complete([room('301'), room('302')]);
       await _settle();
       expect([c.isUpdating(301), c.isUpdating(302)], [false, false]);
+    });
+  });
+
+  group('Việc dọn,', () {
+    final pending = task('301', version: 2);
+    final cleaning = task(
+      '301',
+      status: CleaningTaskStatus.inProgress,
+      assigneeName: 'Lan',
+    );
+
+    test('D1: xếp sau Bẩn, có chip riêng, không tính vào số bẩn', () async {
+      repo.onRooms = (_) => [
+        room('301', dirty: true),
+        room('302', dirty: true),
+        room('303', occupied: true),
+        room('304', changedAt: at(6)),
+      ];
+      repo.onTasks = () => [
+        cleaning,
+        task('304', status: CleaningTaskStatus.inProgress),
+      ];
+      schedules.onGet = (_) => schedule([row('303', checkOutAt: at(14, 5))]);
+      final c = await loaded();
+      expect(codes(c), ['302', '301', '303', '304']);
+      expect(
+        [for (final e in entries(c)) e.state],
+        [RoomState.dirty, RoomState.cleaning, RoomState.soon, RoomState.clean],
+      );
+      expect(c.board!.groups.single.dirty, 1);
+      expect(c.board!.countOf(RoomChip.dirty), 1);
+      c.setChip(RoomChip.cleaning);
+      expect(codes(c), ['301']);
+      expect(c.board!.countOf(RoomChip.cleaning), 1);
+      expect(only(c).reason, 'Lan đang dọn');
+    });
+
+    test('D1: hỏi việc hôm nay của đúng cơ sở', () async {
+      memory.save(1, const RoomBoardFilter(facilityId: 2));
+      schedules.onFacilities = () => [facility(1), facility(2)];
+      await loaded();
+      expect(repo.taskCalls, [
+        (date: DateTime.utc(2026, 12, 23), facilityId: 2),
+      ]);
+    });
+
+    test('D2: việc bắt đầu được chỉ có ở phòng Bẩn', () async {
+      repo.onTasks = () => [pending, task('302')];
+      final c = await loaded();
+      final [dirty, clean] = entries(c);
+      expect(dirty.startable, same(pending));
+      expect(clean.startable, isNull);
+    });
+
+    test('D10: lỗi thì giữ "Đang dọn" cũ, ẩn bắt đầu, có cảnh báo', () async {
+      repo.onRooms = (_) => [
+        room('301', dirty: true),
+        room('302', dirty: true),
+      ];
+      repo.onTasks = () => [cleaning, task('302')];
+      final c = await loaded();
+      expect(c.tasksMissing, isFalse);
+      expect(entries(c).first.startable, isNotNull);
+      repo.onTasks = () => throw const ApiException.network();
+      await c.refresh();
+      expect(c.tasksMissing, isTrue);
+      expect(c.outsMissing, isFalse);
+      expect(c.staleSince, isNull);
+      final [dirty, busy] = entries(c);
+      expect(dirty.startable, isNull);
+      expect(busy.state, RoomState.cleaning);
+      repo.onTasks = () => [task('302')];
+      await c.refresh();
+      expect(c.tasksMissing, isFalse);
+      expect(entries(c).map((e) => e.state).toSet(), {RoomState.dirty});
+      expect(entries(c).last.startable, isNotNull);
+    });
+
+    test('D10: đang lỗi mà phòng đã đổi trạng thái thì bỏ việc cũ', () async {
+      repo.onRooms = (_) => [room('301', dirty: true, changedAt: at(8))];
+      repo.onTasks = () => [cleaning];
+      final c = await loaded();
+      repo.onTasks = () => throw const ApiException.network();
+      await c.refresh();
+      expect(only(c).state, RoomState.cleaning);
+      // Đã có người báo sạch, rồi khách sau trả phòng
+      repo.onRooms = (_) => [room('301', dirty: true, changedAt: at(11))];
+      await c.refresh();
+      expect(only(c).state, RoomState.dirty);
+      expect(c.tasksMissing, isTrue);
+    });
+    test('D10: lần đầu lỗi vẫn đủ phòng', () async {
+      repo.onTasks = () => throw const ApiException.badResponse();
+      final c = await loaded();
+      expect(codes(c), ['301', '302']);
+      expect(only(c..setChip(RoomChip.dirty)).startable, isNull);
+      expect(c.tasksMissing, isTrue);
+    });
+
+    test('D11: qua 0 giờ thì việc hôm qua không còn tính', () async {
+      now = at(23, 59);
+      repo.onRooms = (_) => [room('301', dirty: true)];
+      repo.onTasks = () => [cleaning];
+      final c = await loaded();
+      expect(only(c).state, RoomState.cleaning);
+      now = at(24, 0);
+      expect(only(c).state, RoomState.dirty);
+      expect(only(c).reason, 'Chờ dọn');
+      repo.onTasks = () => throw const ApiException.network();
+      await c.refresh();
+      expect(repo.taskCalls.last.date, DateTime.utc(2026, 12, 24));
+      expect(only(c).state, RoomState.dirty);
+      expect(c.tasksMissing, isTrue);
+    });
+
+    test('D12: đổi cơ sở thì bỏ việc của lần tải cũ', () async {
+      schedules.onFacilities = () => [facility(1), facility(2)];
+      repo.onRooms = (_) => [room('301', dirty: true)];
+      repo.onTasks = () => [cleaning];
+      final c = await loaded();
+      final gate = Completer<List<CleaningTask>>();
+      repo.onTasks = () => gate.future;
+      unawaited(c.refresh());
+      await _settle();
+      repo.onTasks = () => throw const ApiException.network();
+      c.setFacility(1);
+      await _settle();
+      gate.complete([cleaning]);
+      await _settle();
+      expect(only(c).state, RoomState.dirty);
+      expect(c.tasksMissing, isTrue);
+    });
+
+    test('D12: ghi xong thì việc của lần tải trước đó bị bỏ', () async {
+      repo.onRooms = (_) => [room('301', dirty: true)];
+      repo.onTasks = () => [pending];
+      final c = await loaded();
+      final gates = <Completer<List<CleaningTask>>>[];
+      repo.onTasks = () {
+        gates.add(Completer());
+        return gates.last.future;
+      };
+      unawaited(c.refresh());
+      await _settle();
+      c.onStatusSent(301);
+      await _settle();
+      gates[0].complete([pending]);
+      await _settle();
+      expect(c.isUpdating(301), isTrue, reason: 'phải chờ cả việc dọn');
+      gates[1].complete([cleaning]);
+      await _settle();
+      expect(c.isUpdating(301), isFalse);
+      expect(only(c).state, RoomState.cleaning);
+    });
+
+    test('D22: SESSION_CHANGED ở việc dọn thì im, không áp gì', () async {
+      final c = await loaded();
+      repo.onRooms = (_) => [room('999')];
+      repo.onTasks = () => throw const ApiException.sessionChanged();
+      await c.refresh();
+      expect(codes(c), ['301', '302']);
+      expect(c.tasksMissing, isFalse);
     });
   });
 

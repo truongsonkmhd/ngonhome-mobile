@@ -6,12 +6,14 @@ import 'package:http/http.dart' as http;
 import 'package:ngonhome_mobile/core/api/api_error.dart';
 import 'package:ngonhome_mobile/core/session/session_controller.dart';
 import 'package:ngonhome_mobile/features/checkout_schedule/data/checkout_schedule_repository.dart';
+import 'package:ngonhome_mobile/features/housekeeping/data/cleaning_task.dart';
+import 'package:ngonhome_mobile/features/housekeeping/data/food.dart';
 import 'package:ngonhome_mobile/features/housekeeping/data/housekeeping_repository.dart';
 import 'package:ngonhome_mobile/features/housekeeping/data/housekeeping_room.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/housekeeping_page.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_board_filter.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_card.dart';
-import 'package:ngonhome_mobile/features/housekeeping/ui/status_dialog.dart';
+import 'package:ngonhome_mobile/features/housekeeping/ui/write_dialog.dart';
 
 import '../../../core/support/fake_server.dart';
 import '../../auth/ui/ui_test_support.dart';
@@ -23,6 +25,9 @@ const _roomsPath = '/api/housekeeping/rooms';
 const _putPath = '/api/rooms/301/housekeeping-status';
 const _outsWarning =
     'Chưa tải được giờ trả phòng. Phòng khách vừa trả có thể chưa hiện Bẩn.';
+const _tasksWarning =
+    'Chưa tải được việc dọn. '
+    'Phòng đang có người dọn có thể vẫn hiện Bẩn.';
 const _noAccess =
     'Tài khoản của bạn chưa được xem danh sách phòng. '
     'Nhờ quản lý bật quyền Xem lịch out rút gọn.';
@@ -86,6 +91,8 @@ Future<void> _openDialog(
   String code, [
   String button = 'Đã dọn xong',
 ]) async {
+  await tester.ensureVisible(_on(code, button));
+  await tester.pumpAndSettle();
   await tester.tap(_on(code, button));
   await tester.pumpAndSettle();
   expect(_dialog, findsOneWidget);
@@ -196,7 +203,9 @@ void main() {
         expect(
           find.descendant(
             of: _card(code),
-            matching: find.bySubtype<ButtonStyleButton>(),
+            matching: find.byWidgetPredicate(
+              (w) => w is FilledButton || w is OutlinedButton,
+            ),
           ),
           findsOneWidget,
         );
@@ -977,6 +986,561 @@ void main() {
     semantics.dispose();
   });
 
+  group('Đang dọn', () {
+    final cleaning = task(
+      '301',
+      status: CleaningTaskStatus.inProgress,
+      assigneeName: 'Lan',
+    );
+
+    testWidgets('D1, D9: thẻ Đang dọn, chỉ có Đã dọn xong; chip riêng', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = ((_) => [
+          room('301', dirty: true),
+          room('302', dirty: true),
+        ])
+        ..onTasks = () => [
+          cleaning,
+          task('302', status: CleaningTaskStatus.inProgress),
+        ];
+      await _open(tester, repo);
+      expect(_on('301', 'Đang dọn'), findsOneWidget);
+      expect(_on('301', 'Lan đang dọn'), findsOneWidget);
+      expect(_on('302', 'Đang dọn phòng'), findsOneWidget);
+      expect(find.text('Đã dọn xong'), findsNWidgets(2));
+      expect(find.text('Bắt đầu dọn'), findsNothing);
+      expect(find.text('Báo bẩn'), findsNothing);
+      expect(find.text('2 phòng, 0 bẩn'), findsOneWidget);
+      repo.onTasks = () => [];
+      await tester.tap(find.text('Đang dọn (2)'));
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(find.text('Đang dọn (0)'), findsOneWidget);
+      expect(find.text('Không có phòng đang dọn'), findsOneWidget);
+    });
+
+    testWidgets('D2: có Bắt đầu dọn chỉ khi có việc bắt đầu được', (
+      tester,
+    ) async {
+      for (final (tasks, start) in [
+        ([task('301')], findsOneWidget),
+        (<CleaningTask>[], findsNothing),
+        ([task('301', status: CleaningTaskStatus.done)], findsNothing),
+        ([task('301', orderStatus: 'IN_STAY')], findsNothing),
+      ]) {
+        final repo = FakeHousekeepingRepository()..onTasks = () => tasks;
+        await _open(tester, repo);
+        expect(_on('301', 'Bắt đầu dọn'), start);
+        expect(_on('301', 'Đã dọn xong'), findsOneWidget);
+        expect(_on('302', 'Bắt đầu dọn'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('D3, D8: gửi một việc chốt lúc mở hộp, tải lại mới đổi thẻ', (
+      tester,
+    ) async {
+      final latest = task('301', version: 4, note: 'ghi chú mẫu');
+      final repo = FakeHousekeepingRepository()
+        ..onTasks = () => [
+          task('301', scheduledAt: at(8)),
+          latest,
+          task('301', type: CleaningTaskType.other, taskId: 5, orderCode: null),
+        ];
+      await _open(tester, repo);
+      await _openDialog(tester, '301', 'Bắt đầu dọn');
+      expect(_inDialog('Xác nhận bắt đầu dọn'), findsOneWidget);
+      expect(
+        _inDialog(
+          'Phòng 301 sẽ chuyển sang Đang dọn để cả nhóm biết đã có người làm.',
+        ),
+        findsOneWidget,
+      );
+      // Tải lại phía sau không đổi việc đã chốt
+      final gate = Completer<List<CleaningTask>>();
+      repo.onTasks = () => [task('301', version: 9)];
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      repo.onTasks = () => gate.future;
+      await _press(tester, 'Bắt đầu dọn');
+      expect(repo.started.single.task, same(latest));
+      expect(repo.sent, isEmpty);
+      expect(find.text('Đã bắt đầu dọn phòng 301'), findsOneWidget);
+      expect(_on('301', 'Bẩn'), findsOneWidget);
+      gate.complete([cleaning]);
+      await tester.pumpAndSettle();
+      expect(_on('301', 'Đang dọn'), findsOneWidget);
+    });
+
+    testWidgets('D5: mất câu trả lời thì gửi lại cùng khoá, cùng việc', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()
+        ..onTasks = (() => [task('301')])
+        ..onStart = (_) => throw const ApiException.network();
+      await _open(tester, repo);
+      await _openDialog(tester, '301', 'Bắt đầu dọn');
+      await _press(tester, 'Bắt đầu dọn');
+      expect(_inDialog(uncertainWriteText), findsOneWidget);
+      repo.onStart = (_) {};
+      await _press(tester, 'Gửi lại');
+      expect(_dialog, findsNothing);
+      expect(repo.started, hasLength(2));
+      expect(repo.started.toSet(), hasLength(1));
+    });
+
+    testWidgets('D6: việc của người khác hoặc đã đổi: chỉ còn Đóng, tải lại', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()..onTasks = () => [task('301')];
+      await _open(tester, repo);
+      var loads = 1;
+      const gone =
+          'Việc dọn phòng 301 không còn nữa. '
+          'Đóng để xem danh sách mới.';
+      for (final (error, text) in [
+        (_error(403, 'CLEANING_TASK_NOT_YOURS'), 'Câu mẫu.'),
+        (_error(409, 'STALE_VERSION'), 'Câu mẫu.'),
+        // Câu của máy chủ cho hai lỗi này có mã đơn
+        (_error(409, 'CLEANING_TASK_ORDER_CANCELLED'), gone),
+        (_error(404, 'NOT_FOUND'), gone),
+      ]) {
+        repo.onStart = (_) => throw error;
+        await _openDialog(tester, '301', 'Bắt đầu dọn');
+        await _press(tester, 'Bắt đầu dọn');
+        expect(_inDialog(text), findsOneWidget);
+        expect(_inDialog('Gửi lại'), findsNothing);
+        expect(repo.taskCalls, hasLength(loads));
+        await _press(tester, 'Đóng');
+        expect(repo.taskCalls, hasLength(++loads));
+      }
+    });
+
+    testWidgets('D7: báo sạch phòng Đang dọn bằng một lệnh CLEAN; lượt sau '
+        'trả phòng thì Bẩn', (tester) async {
+      final repo = FakeHousekeepingRepository()..onTasks = () => [cleaning];
+      await _open(tester, repo);
+      await _openDialog(tester, '301');
+      expect(
+        _inDialog('Phòng 301 sẽ chuyển từ Bẩn sang Sạch.'),
+        findsOneWidget,
+      );
+      repo.onRooms = (_) => [room('301')];
+      await _press(tester, 'Đã dọn xong');
+      expect(repo.sent.single.target, HousekeepingStatus.clean);
+      expect(repo.started, isEmpty);
+      expect(_on('301', 'Sạch'), findsOneWidget);
+      repo
+        ..onRooms = ((_) => [room('301', dirty: true)])
+        ..onTasks = () => [cleaning, task('301', scheduledAt: at(13))];
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(_on('301', 'Bẩn'), findsOneWidget);
+      expect(_on('301', 'Bắt đầu dọn'), findsOneWidget);
+    });
+
+    testWidgets('D10: việc dọn lỗi: có dải cảnh báo, vẫn báo sạch được', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()
+        ..onTasks = () => throw const ApiException.network();
+      await _open(tester, repo);
+      expect(find.text(_tasksWarning), findsOneWidget);
+      expect(find.byType(RoomCard), findsNWidgets(2));
+      expect(find.text('Bắt đầu dọn'), findsNothing);
+      await _openDialog(tester, '301');
+      repo.onTasks = () => [task('301')];
+      await _press(tester, 'Đã dọn xong');
+      expect(repo.sent, hasLength(1));
+      expect(find.text(_tasksWarning), findsNothing);
+      expect(_on('301', 'Bắt đầu dọn'), findsOneWidget);
+    });
+
+    testWidgets('D21: chạm hai lần chỉ một yêu cầu, Back không đóng; ghi xong '
+        'khoá mọi nút của phòng', (tester) async {
+      final gate = Completer<void>();
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = ((_) => [
+          room('301', dirty: true, food: 'Hoa quả'),
+          room('302'),
+        ])
+        ..onTasks = (() => [task('301')])
+        ..onStart = (_) => gate.future;
+      await _open(tester, repo);
+      await _openDialog(tester, '301', 'Bắt đầu dọn');
+      await tester.tap(_inDialog('Bắt đầu dọn'));
+      await tester.tap(_inDialog('Bắt đầu dọn'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_inDialog('Đang gửi…'), findsOneWidget);
+      expect(repo.started, hasLength(1));
+      repo.onTasks = () => Completer<List<CleaningTask>>().future;
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(_dialog, findsNothing);
+      List<bool> enabledOn(String code) => [
+        for (final button in tester.widgetList<ButtonStyleButton>(
+          find.descendant(
+            of: _card(code),
+            matching: find.bySubtype<ButtonStyleButton>(),
+          ),
+        ))
+          button.enabled,
+      ];
+      expect(enabledOn('301'), [false, false, false, false]);
+      expect(enabledOn('302'), [true, true]);
+      expect(find.text('Đang cập nhật…'), findsOneWidget);
+    });
+  });
+
+  group('Đồ ăn', () {
+    final input = find.descendant(
+      of: _dialog,
+      matching: find.byType(TextField),
+    );
+    Finder button(String label) => find.ancestor(
+      of: find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == label),
+      matching: find.byType(IconButton),
+    );
+    Future<void> tapButton(WidgetTester tester, String label) async {
+      await tester.ensureVisible(button(label));
+      await tester.pumpAndSettle();
+      await tester.tap(button(label));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('D13: ghi tay, chọn món, cả hai: ghép đúng rồi gửi', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository();
+      await _open(tester, repo);
+      for (final (typed, picks, note) in [
+        ('  hộp cơm \n trên  bàn ', <String>[], 'hộp cơm trên bàn'),
+        (
+          '',
+          ['Thêm Nước suối', 'Thêm Mì tôm', 'Thêm Mì tôm'],
+          'Mì tôm × 2, Nước suối × 1',
+        ),
+        (
+          'trên bàn',
+          ['Thêm Mì tôm', 'Thêm Mì tôm', 'Bớt Mì tôm'],
+          'Mì tôm × 1; trên bàn',
+        ),
+      ]) {
+        await _openDialog(tester, '301', 'Báo có đồ ăn');
+        expect(_inDialog('Khách có đồ ăn, phòng 301'), findsOneWidget);
+        expect(_inDialog('Không tính tiền vào đơn.'), findsOneWidget);
+        expect(_inDialog('Ghi chú sẽ lưu'), findsNothing);
+        await tester.enterText(input, typed);
+        await tester.pumpAndSettle();
+        for (final pick in picks) {
+          await tapButton(tester, pick);
+        }
+        expect(_inDialog('Ghi chú sẽ lưu'), findsOneWidget);
+        expect(_inDialog(note), findsOneWidget);
+        await _press(tester, 'Lưu');
+        expect(repo.foodSent.last.note, note);
+        expect(repo.foodSent.last.roomId, 301);
+        expect(find.text('Đã ghi đồ ăn của khách ở phòng 301'), findsOneWidget);
+      }
+      expect(repo.foodSent.map((c) => c.key).toSet(), hasLength(3));
+      repo.onRooms = (_) => [room('301', food: 'hộp cơm trên bàn')];
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(_on('301', 'hộp cơm trên bàn'), findsOneWidget);
+    });
+
+    testWidgets('D13: số lượng từ 0 tới 99', (tester) async {
+      await _open(tester, FakeHousekeepingRepository());
+      await _openDialog(tester, '301', 'Báo có đồ ăn');
+      bool enabled(String label) =>
+          tester.widget<IconButton>(button(label)).onPressed != null;
+      expect(enabled('Bớt Mì tôm'), isFalse);
+      await tester.ensureVisible(button('Thêm Mì tôm'));
+      for (var i = 0; i < 99; i++) {
+        await tester.tap(button('Thêm Mì tôm'));
+        await tester.pump();
+      }
+      expect(_inDialog('Mì tôm × 99'), findsOneWidget);
+      expect(enabled('Thêm Mì tôm'), isFalse);
+      expect(enabled('Bớt Mì tôm'), isTrue);
+    });
+
+    testWidgets('D14: trống hoặc quá 300 ký tự: báo tại chỗ, không gửi', (
+      tester,
+    ) async {
+      const empty = 'Chọn món hoặc nhập đồ ăn khách báo';
+      final repo = FakeHousekeepingRepository();
+      await _open(tester, repo);
+      await _openDialog(tester, '301', 'Báo có đồ ăn');
+      expect(_inDialog(empty), findsNothing);
+      await tester.enterText(input, ' \n ');
+      await _press(tester, 'Lưu');
+      expect(_inDialog(empty), findsOneWidget);
+      await tester.enterText(input, 'a' * 290);
+      await tester.pumpAndSettle();
+      expect(_inDialog(empty), findsNothing);
+      await tapButton(tester, 'Thêm Nước suối');
+      // 290 + "Nước suối × 1; " là 305
+      const tooLong = 'Ghi chú dài 305 ký tự, tối đa 300.';
+      expect(_inDialog(tooLong), findsOneWidget);
+      await _press(tester, 'Lưu');
+      expect(_inDialog(tooLong), findsOneWidget);
+      expect(repo.foodSent, isEmpty);
+      await tester.enterText(input, 'a' * 285);
+      await _press(tester, 'Lưu');
+      expect(repo.foodSent.single.note, hasLength(300));
+    });
+
+    testWidgets('D15: danh mục lỗi vẫn ghi tay được, thử lại được', (
+      tester,
+    ) async {
+      const failed = 'Chưa tải được danh mục món. Bạn vẫn ghi tay được.';
+      final repo = FakeHousekeepingRepository();
+      final gate = Completer<List<FoodItem>>();
+      repo.onFoodItems = () => gate.future;
+      await _open(tester, repo);
+      await _openDialog(tester, '301', 'Báo có đồ ăn');
+      expect(_inDialog('Đang tải danh mục món…'), findsOneWidget);
+      await tester.enterText(input, 'trên bàn');
+      gate.completeError(const ApiException.network());
+      await tester.pumpAndSettle();
+      expect(_inDialog(failed), findsOneWidget);
+      repo.onFoodItems = () => [foodItem(1, 'Mì tôm')];
+      await _press(tester, 'Thử lại');
+      expect(_inDialog(failed), findsNothing);
+      expect(_inDialog('Mì tôm'), findsOneWidget);
+      expect(repo.foodItemCalls, 2);
+      await _press(tester, 'Lưu');
+      expect(repo.foodSent.single.note, 'trên bàn');
+    });
+
+    testWidgets('D16: sửa thì có sẵn ghi chú cũ; gửi y cũ thì không đổi gì', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = ((_) => [room('301', food: 'Hoa quả')])
+        ..onFood = (call) => FoodResult(
+          roomId: call.roomId,
+          foodNote: call.note,
+          changed: false,
+        );
+      await _open(tester, repo);
+      expect(find.text('Báo có đồ ăn'), findsNothing);
+      await _openDialog(tester, '301', 'Sửa đồ ăn');
+      expect(_inDialog('Sửa đồ ăn phòng 301'), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, 'Hoa quả');
+      await _press(tester, 'Lưu');
+      expect(repo.foodSent.single.note, 'Hoa quả');
+      expect(
+        find.text('Phòng 301 đã có đúng ghi chú này, không đổi gì'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('D17: đã xử lý: nêu nguyên văn ghi chú, báo theo phản hồi', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = (_) => [room('301', food: 'Hoa quả trong tủ')];
+      await _open(tester, repo);
+      for (final (changed, text) in [
+        (true, 'Đã xử lý đồ ăn ở phòng 301'),
+        (false, 'Phòng 301 không còn ghi chú đồ ăn'),
+      ]) {
+        repo.onFood = (call) =>
+            FoodResult(roomId: call.roomId, changed: changed);
+        await _openDialog(tester, '301', 'Đã xử lý đồ ăn');
+        for (final expected in [
+          'Xác nhận đã xử lý đồ ăn',
+          'Hoa quả trong tủ',
+          'Ghi chú sẽ được xoá khỏi thẻ phòng.',
+        ]) {
+          expect(_inDialog(expected), findsOneWidget);
+        }
+        await _press(tester, 'Đã xử lý');
+        expect(repo.foodSent.last.note, isNull);
+        expect(find.text(text), findsOneWidget);
+      }
+    });
+
+    testWidgets('D18: đã gửi thì khoá ô nhập và món, gửi lại cùng khoá, nội '
+        'dung', (tester) async {
+      final repo = FakeHousekeepingRepository()
+        ..onFood = (_) => throw const ApiException.network();
+      await _open(tester, repo);
+      await _openDialog(tester, '301', 'Báo có đồ ăn');
+      await tester.enterText(input, 'trên bàn');
+      await tapButton(tester, 'Thêm Mì tôm');
+      await _press(tester, 'Lưu');
+      expect(_inDialog(uncertainWriteText), findsOneWidget);
+      expect(tester.widget<TextField>(input).enabled, isFalse);
+      for (final label in ['Bớt Mì tôm', 'Thêm Mì tôm', 'Thêm Nước suối']) {
+        expect(tester.widget<IconButton>(button(label)).onPressed, isNull);
+      }
+      await _press(tester, 'Gửi lại');
+      expect(repo.foodSent, hasLength(2));
+      expect(repo.foodSent.toSet(), hasLength(1));
+      expect(repo.foodSent.first.note, 'Mì tôm × 1; trên bàn');
+    });
+
+    testWidgets('D21: nút đồ ăn báo đang cập nhật khi thẻ không có nút chính', (
+      tester,
+    ) async {
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = (_) => [room('302', food: 'Hoa quả')];
+      await _open(tester, repo, permissions: [viewShort, markClean]);
+      await _openDialog(tester, '302', 'Đã xử lý đồ ăn');
+      repo.onRooms = (_) => Completer<List<HousekeepingRoom>>().future;
+      await _press(tester, 'Đã xử lý');
+      expect(_on('302', 'Đang cập nhật…'), findsOneWidget);
+      expect(_on('302', 'Sửa đồ ăn'), findsNothing);
+      expect(_on('302', 'Đã xử lý đồ ăn'), findsOneWidget);
+    });
+  });
+
+  testWidgets(
+    'D19: thiếu mark_clean: không có nút, vẫn thấy Đang dọn, ghi chú',
+    (tester) async {
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = ((_) => [
+          room('301', dirty: true, food: 'Hoa quả'),
+          room('302', dirty: true),
+        ])
+        ..onTasks = () => [
+          task('301', status: CleaningTaskStatus.inProgress),
+          task('302'),
+        ];
+      await _open(tester, repo, permissions: [viewShort, markDirty]);
+      expect(_on('301', 'Đang dọn'), findsOneWidget);
+      expect(_on('301', 'Hoa quả'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(RoomCard),
+          matching: find.bySubtype<ButtonStyleButton>(),
+        ),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'D23: không hiện tên khách, mã đơn, ghi chú việc, người báo, giá',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final server = await _signIn(tester, _all);
+      server.routes[_roomsPath] = (_) => jsonResponse({
+        'items': [
+          {
+            'roomId': 301,
+            'roomCode': '301',
+            'facilityId': 1,
+            'housekeepingStatus': 'DIRTY',
+            'salesSuspended': false,
+            'occupied': false,
+            'guestName': 'BIMAT khách',
+            'foodNote': 'Hoa quả',
+            'foodReportedAt': '2026-12-23T02:00:00Z',
+            'foodReportedBy': 'BIMAT người báo',
+          },
+        ],
+      });
+      server.routes['/api/cleaning-tasks'] = (_) => jsonResponse({
+        'items': [
+          {
+            'taskId': null,
+            'orderCode': 77881234,
+            'roomId': 301,
+            'type': 'CHECKOUT',
+            'taskDate': '2026-12-23',
+            'scheduledAt': '2026-12-23T05:00:00Z',
+            'status': 'PENDING',
+            'version': 0,
+            'note': 'BIMAT ghi chú',
+            'guestName': 'BIMAT khách',
+            'orderStatus': 'COMPLETED',
+          },
+        ],
+      });
+      server.routes['/api/service-items'] = (_) => jsonResponse({
+        'items': [
+          {
+            'id': 1,
+            'name': 'Mì tôm',
+            'category': 'FOOD',
+            'active': true,
+            'unitPrice': 77881234,
+          },
+        ],
+      });
+      await tester.pumpWidget(
+        testApp(
+          HousekeepingPage(
+            session: server.session,
+            repository: HttpHousekeepingRepository(server.api),
+            schedules: _noOuts(),
+            memory: RoomBoardFilterMemory(),
+            now: () => afternoon,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      void expectHidden() {
+        final secret = RegExp('BIMAT|77881234');
+        expect(find.textContaining(secret, skipOffstage: false), findsNothing);
+        expect(find.bySemanticsLabel(secret), findsNothing);
+      }
+
+      expectHidden();
+      for (final name in ['Bắt đầu dọn', 'Sửa đồ ăn', 'Đã xử lý đồ ăn']) {
+        await _openDialog(tester, '301', name);
+        expectHidden();
+        await _press(tester, 'Huỷ');
+      }
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('D24: nút đọc kèm số phòng, nút món đọc kèm tên món', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final repo = FakeHousekeepingRepository()
+      ..onRooms = ((_) => [room('301', dirty: true, food: 'Hoa quả')])
+      ..onTasks = () => [task('301')];
+    await _open(tester, repo);
+    Future<void> checkGuidelines() async {
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+    }
+
+    for (final name in [
+      'Bắt đầu dọn',
+      'Đã dọn xong',
+      'Sửa đồ ăn',
+      'Đã xử lý đồ ăn',
+    ]) {
+      expect(
+        tester.getSemantics(_on('301', name)),
+        isSemantics(label: '$name, phòng 301', isButton: true, isEnabled: true),
+      );
+    }
+    await checkGuidelines();
+    await _openDialog(tester, '301', 'Sửa đồ ăn');
+    for (final label in ['Bớt Mì tôm', 'Thêm Mì tôm']) {
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(label)),
+        isSemantics(label: label, isButton: true),
+      );
+    }
+    await checkGuidelines();
+    semantics.dispose();
+  });
+
   group('C34: chữ 200% trên 360 dp,', () {
     void expectFits(WidgetTester tester) {
       expectNoClippedText(tester);
@@ -1081,6 +1645,85 @@ void main() {
       await _press(tester, 'Gửi lại');
       expect(find.byType(SnackBar), findsOneWidget);
       expect(_on('VIP-1001-A', 'Đang cập nhật…'), findsOneWidget);
+      expectFits(tester);
+    });
+
+    testWidgets('D24: thẻ đủ nút, ba dải cảnh báo, ba hộp mới', (tester) async {
+      await tester.runAsync(loadRealFonts);
+      useSmallScreenLargeText(tester);
+      const code = 'VIP-1001-A';
+      final repo = FakeHousekeepingRepository()
+        ..onRooms = ((_) => [
+          room(
+            code,
+            id: 301,
+            dirty: true,
+            food: 'ghi chú dài để thử xuống dòng ' * 4,
+            foodAt: at(9),
+          ),
+          room('VIP-1002-A', id: 302, dirty: true),
+        ])
+        ..onTasks = (() => [
+          task('301'),
+          task(
+            '302',
+            status: CleaningTaskStatus.inProgress,
+            assigneeName: 'Nhân Viên Mẫu Có Tên Rất Dài',
+          ),
+        ])
+        ..onStart = ((_) => throw const ApiException.network())
+        ..onFood = ((_) => throw const ApiException.network())
+        ..onFoodItems = () => [
+          foodItem(1, 'Mì tôm trứng xúc xích phô mai cỡ lớn'),
+          foodItem(2, 'Coca-Cola'),
+        ];
+      final schedules = longNames()..onGet = (_) => schedule([]);
+      await _open(tester, repo, schedules: schedules);
+      await tester.pumpAndSettle();
+      await scrollThrough(tester);
+
+      for (final (name, submit) in [
+        ('Bắt đầu dọn', 'Bắt đầu dọn'),
+        ('Sửa đồ ăn', 'Lưu'),
+        ('Đã xử lý đồ ăn', 'Đã xử lý'),
+      ]) {
+        await _openDialog(tester, code, name);
+        expectFits(tester);
+        for (final icon in tester.widgetList<Icon>(
+          find.descendant(of: _dialog, matching: find.byType(Icon)),
+        )) {
+          final size = tester.getSize(
+            find.ancestor(
+              of: find.byWidget(icon),
+              matching: find.byType(IconButton),
+            ),
+          );
+          expect(size.shortestSide, greaterThanOrEqualTo(48));
+        }
+        await _press(tester, submit);
+        expect(_inDialog(uncertainWriteText), findsOneWidget);
+        expectFits(tester);
+        await _press(tester, 'Đóng');
+      }
+
+      // Bàn phím mở thì hộp vẫn không tràn
+      await _openDialog(tester, code, 'Sửa đồ ăn');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expectFits(tester);
+      tester.view.resetViewInsets();
+      await _press(tester, 'Huỷ');
+
+      schedules.onGet = (_) => throw const ApiException.network();
+      repo.onTasks = () => throw const ApiException.network();
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      repo.onRooms = (_) => throw const ApiException.network();
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(find.text(_outsWarning), findsOneWidget);
+      expect(find.text(_tasksWarning), findsOneWidget);
+      expect(find.textContaining('Chưa cập nhật được'), findsOneWidget);
       expectFits(tester);
     });
 

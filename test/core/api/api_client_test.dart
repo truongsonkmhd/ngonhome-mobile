@@ -343,5 +343,61 @@ void main() {
       }
       expect(session.refreshCalls, 0);
     });
+
+    test(
+      'D20: có tham số thì lần gửi lại sau 401 giữ nguyên địa chỉ',
+      () async {
+        final api = client(
+          (r) => bearerOf(r) == 'cu'
+              ? errorResponse(401, 'UNAUTHENTICATED')
+              : jsonResponse({}),
+        );
+        await api.put(
+          '/api/x',
+          query: {'type': 'STAYOVER', 'date': '2026-12-23'},
+          body: body,
+          idempotencyKey: key,
+        );
+        expect(requests.map((r) => r.url.query), [
+          'type=STAYOVER&date=2026-12-23',
+          'type=STAYOVER&date=2026-12-23',
+        ]);
+        requests.forEach(expectSent);
+      },
+    );
+  });
+
+  group('delete', () {
+    const key = 'khoa-mau-0001';
+
+    Future<Object?> delete(ApiClient api) =>
+        api.delete('/api/x', idempotencyKey: key);
+
+    test(
+      'D20: có khoá, không thân; 401 thì gửi lại một lần cùng khoá',
+      () async {
+        final api = client(
+          (r) => bearerOf(r) == 'cu'
+              ? errorResponse(401, 'UNAUTHENTICATED')
+              : jsonResponse({'ok': true}),
+        );
+        expect(await delete(api), {'ok': true});
+        expect(requests.map(bearerOf), ['cu', 'moi']);
+        for (final request in requests) {
+          expect(request.method, 'DELETE');
+          expect(request.url.toString(), 'https://api.example.test/api/x');
+          expect(request.headers['Idempotency-Key'], key);
+          expect(request.body, isEmpty);
+        }
+      },
+    );
+
+    test('D18: mất mạng, lỗi máy chủ không tự gửi lại', () async {
+      final offline = client((_) => throw const SocketException('x'));
+      await expectLater(delete(offline), throwsCode('NETWORK_ERROR', 0));
+      final busy = client((_) => errorResponse(503, 'BUSY'));
+      await expectLater(delete(busy), throwsCode('BUSY', 503));
+      expect(requests, hasLength(2));
+    });
   });
 }

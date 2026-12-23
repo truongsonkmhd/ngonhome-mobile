@@ -4,7 +4,7 @@ App Flutter (Android, iOS) của NGON HOME, chuyển dần từng luồng từ w
 
 ## Trạng thái
 
-Mới có khung app rỗng (Android, iOS). Luồng đầu tiên dự kiến là F001: Đăng nhập và Lịch out.
+Đã có luồng F001: Đăng nhập và Lịch out. Mới kiểm bằng test tự động, chưa chạy trên thiết bị (xem `docs/flutter-migration/F001.md`).
 
 ## Chạy app
 
@@ -14,8 +14,10 @@ Dùng Flutter **3.47.9** (Dart 3.13.7). Bản 3.50.4 bị Smart App Control củ
 flutter pub get
 flutter analyze
 flutter test
-flutter run
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080
 ```
+
+Phải truyền `API_BASE_URL`, thiếu thì app chỉ hiện màn báo lỗi cấu hình. `10.0.2.2` là máy đang phát triển nhìn từ máy ảo Android. Bản phát hành chỉ nhận địa chỉ https.
 
 Mã ứng dụng `vn.ngonhome.ngonhome_mobile` là mã tạm cho lúc phát triển, cần chốt trước khi phát hành.
 

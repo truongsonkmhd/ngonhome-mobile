@@ -13,7 +13,7 @@
 
 | ID | Luồng | Người dùng | Nguồn web | Trạng thái | Bằng chứng | Bước kế tiếp |
 |---|---|---|---|---|---|---|
-| [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | planned | Chưa có | `/flutter-migrate build F001` |
+| [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | implemented | 208 test tự động đạt với máy chủ giả; chưa chạy trên thiết bị | `/flutter-migrate verify F001` khi có thiết bị và backend có PR 11 |
 | F002 | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
 | F003 | Tìm phòng trống theo ngày giờ | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
 
@@ -30,6 +30,8 @@ Chưa đưa lên sớm: lưới lịch phòng (rộng, cử chỉ phức tạp);
 | K5 | Mọi giờ hiển thị theo giờ Việt Nam (+07:00), không theo múi giờ của máy | Máy chủ và web làm vậy |
 | K6 | Model coi trường tuỳ chọn là "có thể thiếu hẳn", không chỉ `null` | Máy chủ bỏ hẳn trường khi rỗng (`NON_NULL`) dù hợp đồng ghi nullable |
 | K7 | Không lưu dữ liệu nghiệp vụ trên máy | Có tên khách, tiền; web cũng không lưu |
+| K8 | `go_router` bản 17, chưa lên 18 | Bản 18 chuyển sang gói `material_ui`, không nhận ra `MaterialApp` có sẵn của Flutter |
+| K9 | Màn sau đăng nhập nằm trong `ShellRoute`, trang không hiệu ứng | Phiên kết thúc là gỡ ngay mọi màn, menu có dữ liệu người trước. F002 thêm màn vào đây và mở rộng `redirect` trong `lib/app/router.dart` |
 
 ## Giới hạn hiện tại
 

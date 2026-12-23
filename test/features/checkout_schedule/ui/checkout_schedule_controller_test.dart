@@ -183,6 +183,127 @@ void main() {
     });
   });
 
+  group('Ca đêm 22:30–00:59,', () {
+    // Giờ Việt Nam ngày 23 hoặc 24/12
+    DateTime at(int day, int hour, int minute, [int second = 0]) =>
+        DateTime.utc(2026, 12, day, hour - 7, minute, second);
+
+    CheckoutScheduleController night() {
+      memory.save(1, CheckoutScheduleFilter(frame: checkoutFrames[2]));
+      final c = create()..loadNow();
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('B14: giữ đêm đang trực tới hết 00:59, 01:00 sang đêm mới', () async {
+      now = at(23, 23, 59, 59);
+      final c = night();
+      await _settle();
+      expect(c.isOngoingNight, isFalse);
+      for (final (time, date, ongoing) in [
+        (at(24, 0, 0), _d23, true),
+        (at(24, 0, 30), _d23, true),
+        (at(24, 0, 59, 59), _d23, true),
+        (at(24, 1, 0), _d24, false),
+        (at(24, 12, 0), _d24, false),
+        (at(24, 22, 30), _d24, false),
+      ]) {
+        now = time;
+        final before = c.schedule;
+        final refreshed = c.refresh();
+        // Còn cùng đêm thì không xoá danh sách đang hiện
+        if (ongoing) expect(c.schedule, same(before));
+        await refreshed;
+        expect(repo.queries.last.date, date, reason: '$time');
+        expect(c.date, date);
+        expect(c.isOngoingNight, ongoing, reason: '$time');
+      }
+      expect(memory.read(1)!.date, isNull);
+    });
+
+    test('B15: đổi khung lúc 00:30, khung khác theo ngày lịch', () async {
+      now = at(24, 0, 30);
+      final c = create()..loadNow();
+      addTearDown(c.dispose);
+      expect(c.date, _d24);
+      for (final (index, date) in [
+        (2, _d23),
+        (1, _d24),
+        (2, _d23),
+        (3, _d24),
+      ]) {
+        c.setFrame(checkoutFrames[index]);
+        await _settle();
+        expect(repo.queries.last.date, date);
+        expect(repo.queries.last.fromTime, checkoutFrames[index].from);
+      }
+    });
+
+    test('B16: ngày tự chọn không đổi khi qua 0 giờ và 01:00', () async {
+      now = at(23, 23, 50);
+      final c = night();
+      for (final chosen in [_d22, _d24, _d25]) {
+        now = at(23, 23, 50);
+        c.setDate(chosen);
+        for (final time in [at(24, 0, 30), at(24, 1, 30)]) {
+          now = time;
+          await c.refresh();
+          expect(repo.queries.last.date, chosen, reason: '$time');
+          expect(c.isOngoingNight, isFalse);
+        }
+      }
+    });
+
+    test('B16: lùi, tới ngày lúc 00:30 đi đúng một ngày và giữ', () async {
+      now = at(24, 0, 30);
+      final c = night();
+      expect(c.date, _d23);
+      c.stepDay(1);
+      expect(c.date, _d24);
+      await c.refresh();
+      expect(c.date, _d24, reason: 'không bị kéo về đêm đang trực');
+      c.setFrame(checkoutFrames[3]);
+      c.setFrame(checkoutFrames[2]);
+      expect(c.date, _d24);
+      c.stepDay(-1);
+      expect(c.date, _d23);
+      now = at(24, 1, 0);
+      await c.refresh();
+      expect(c.date, _d23, reason: 'đã tự chọn thì 01:00 không nhảy');
+      c.stepDay(1);
+      expect(memory.read(1)!.date, isNull, reason: 'về lại theo hôm nay');
+    });
+
+    test('B17: khôi phục bộ lọc sau khi hết phiên', () async {
+      now = at(23, 23, 50);
+      create()
+        ..setFrame(checkoutFrames[2])
+        ..dispose();
+      for (final (time, date) in [
+        (at(24, 0, 40), _d23),
+        (at(24, 1, 0), _d24),
+      ]) {
+        now = time;
+        final c = create()..loadNow();
+        await _settle();
+        expect(repo.queries.last.date, date);
+        c.dispose();
+      }
+      now = at(24, 0, 40);
+      create()
+        ..stepDay(1)
+        ..dispose();
+      final c = create();
+      addTearDown(c.dispose);
+      expect(c.date, _d24, reason: 'ngày tự chọn vẫn được nhớ');
+    });
+
+    test('B14: qua đầu năm vẫn là đêm 31/12', () {
+      now = DateTime.utc(2026, 12, 31, 17, 30);
+      expect(night().date, DateTime.utc(2026, 12, 31));
+    });
+  });
+
   group('Tải lại', () {
     test('B11: lỗi thì giữ danh sách và giờ của dữ liệu', () async {
       final c = create()..loadNow();
@@ -259,6 +380,16 @@ void main() {
       expect(c.facilityName(7), 'Cơ sở Cũ');
       await c.refresh();
       expect(repo.facilityCalls, 2);
+    });
+
+    test('B18: tên trên thẻ là null khi chưa có, không lộ mã', () async {
+      repo.onFacilities = () => [facility(1), facility(2)];
+      final c = create()..loadNow();
+      addTearDown(c.dispose);
+      expect(c.knownFacilityName(1), isNull);
+      await _settle();
+      expect(c.knownFacilityName(1), 'Cơ sở Mẫu 1');
+      expect(c.knownFacilityName(9), isNull);
     });
 
     test('Cơ sở đã nhớ không còn dùng thì về tất cả', () async {

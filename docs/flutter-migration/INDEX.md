@@ -13,8 +13,8 @@
 
 | ID | Luồng | Người dùng | Nguồn web | Trạng thái | Bằng chứng | Bước kế tiếp |
 |---|---|---|---|---|---|---|
-| [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | implemented | 208 test tự động đạt với máy chủ giả; chưa chạy trên thiết bị | `/flutter-migrate verify F001` khi có thiết bị và backend có PR 11 |
-| F002 | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
+| [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | implemented | 219 test tự động đạt với máy chủ giả; bản debug Android build được; chưa chạy trên thiết bị | `/flutter-migrate verify F001` khi có thiết bị và backend có PR 11 |
+| [F002](F002.md) | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | planned | Chưa có | `/flutter-migrate build F002` |
 | F003 | Tìm phòng trống theo ngày giờ | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
 
 Chưa đưa lên sớm: lưới lịch phòng (rộng, cử chỉ phức tạp); đặt phòng, thu tiền, ảnh bill (rủi ro tiền); quản trị; xuất báo cáo.
@@ -36,6 +36,5 @@ Chưa đưa lên sớm: lưới lịch phòng (rộng, cử chỉ phức tạp);
 ## Giới hạn hiện tại
 
 - `/api/auth/app/*` nằm ở PR 11 của kho `tam_sang_automation`. Khi PR chưa gộp và chưa lên máy chủ, app chỉ đăng nhập được với API giả lập trong kiểm thử.
-- Máy NGON HOME chưa có Android SDK nên chưa build, chưa chạy được trên thiết bị; bản iOS cần máy Mac.
-- Android SDK và Gradle có thể cũng bị Smart App Control chặn; chưa thử.
+- Máy NGON HOME có Android SDK 36 từ 23/12/2026, build được bản debug; chưa build bản phát hành, chưa chạy trên thiết bị. Bản iOS cần máy Mac.
 - Backend mới có Web Push, chưa có kênh đẩy cho app. Cần xử lý trước luồng Thông báo.

@@ -1,3 +1,4 @@
+import '../../../core/time/vietnam_time.dart';
 import '../data/checkout_schedule.dart';
 
 /// Khung giờ trả phòng. [to] nhỏ hơn [from] là vắt qua nửa đêm.
@@ -11,6 +12,17 @@ class CheckoutFrame {
   final String label;
   final String from;
   final String to;
+
+  /// Ngày của khung khi người dùng để "Hôm nay". Khung vắt nửa đêm còn đang
+  /// chạy sau 0 giờ thì vẫn là của ngày hôm trước, hết khung mới sang ngày mới.
+  DateTime currentDate(DateTime now) {
+    final today = vietnamToday(now);
+    final inTail =
+        to.compareTo(from) < 0 && formatVietnamTime(now).compareTo(to) <= 0;
+    return inTail
+        ? DateTime.utc(today.year, today.month, today.day - 1)
+        : today;
+  }
 }
 
 const checkoutFrames = [
@@ -29,7 +41,7 @@ class CheckoutScheduleFilter {
     this.facilityId,
   }) : frame = frame ?? checkoutFrames.first;
 
-  /// Null là luôn theo hôm nay, tự sang ngày mới khi qua nửa đêm.
+  /// Null là luôn theo hôm nay, xem [CheckoutFrame.currentDate].
   final DateTime? date;
   final CheckoutFrame frame;
 

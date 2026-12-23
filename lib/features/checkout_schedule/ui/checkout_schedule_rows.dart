@@ -34,10 +34,16 @@ class CheckoutRowsSliver extends StatelessWidget {
     super.key,
     required this.schedule,
     required this.facilityName,
+    required this.knownFacilityName,
   });
 
   final CheckoutSchedule schedule;
+
+  /// Tiêu đề nhóm của bản rút gọn, luôn có chữ.
   final String Function(int facilityId) facilityName;
+
+  /// Tên ghi trên thẻ bản đầy đủ; null thì thẻ không hiện.
+  final String? Function(int facilityId) knownFacilityName;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +51,10 @@ class CheckoutRowsSliver extends StatelessWidget {
     if (schedule.view == CheckoutScheduleView.full) {
       return SliverList.builder(
         itemCount: rows.length,
-        itemBuilder: (_, i) => _FullCard(row: rows[i]),
+        itemBuilder: (_, i) => _FullCard(
+          row: rows[i],
+          facilityName: knownFacilityName(rows[i].facilityId),
+        ),
       );
     }
 
@@ -107,9 +116,10 @@ class _RowCard extends StatelessWidget {
 const _digits = [FontFeature.tabularFigures()];
 
 class _FullCard extends StatelessWidget {
-  const _FullCard({required this.row});
+  const _FullCard({required this.row, required this.facilityName});
 
   final CheckoutScheduleRow row;
+  final String? facilityName;
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +136,7 @@ class _FullCard extends StatelessWidget {
       :status,
       :note,
     ) = row;
+    final facilityName = this.facilityName;
     final label = nextGuestLabel(row);
     return _RowCard(
       children: [
@@ -139,6 +150,8 @@ class _FullCard extends StatelessWidget {
             if (orderCode != null) Text('Đơn $orderCode', style: muted),
           ],
         ),
+        if (facilityName != null && facilityName.trim().isNotEmpty)
+          Text(facilityName, style: muted),
         if (label != null) _NextGuestBadge(label: label, urgent: row.urgent),
         if (guestName != null && guestName.isNotEmpty)
           Text(guestName, style: text.bodyLarge),

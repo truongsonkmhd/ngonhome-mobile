@@ -189,7 +189,11 @@ class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
         ),
       );
     }
-    return CheckoutRowsSliver(schedule: schedule, facilityName: c.facilityName);
+    return CheckoutRowsSliver(
+      schedule: schedule,
+      facilityName: c.facilityName,
+      knownFacilityName: c.knownFacilityName,
+    );
   }
 }
 
@@ -243,8 +247,12 @@ class _FilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final date = formatDateDisplay(controller.date);
-    final isToday = controller.date == controller.today;
+    final day = formatDateDisplay(controller.date);
+    final date = controller.date == controller.today
+        ? 'Hôm nay, $day'
+        : controller.isOngoingNight
+        ? 'Đêm đang trực, $day'
+        : day;
     final facilityId = controller.facilityId;
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -262,10 +270,8 @@ class _FilterBar extends StatelessWidget {
                 child: OutlinedButton(
                   onPressed: () => _pickDate(context),
                   child: Text(
-                    isToday ? 'Hôm nay, $date' : date,
-                    semanticsLabel: isToday
-                        ? 'Hôm nay, $date. Chọn ngày'
-                        : '$date. Chọn ngày',
+                    date,
+                    semanticsLabel: '$date. Chọn ngày',
                     textAlign: TextAlign.center,
                   ),
                 ),

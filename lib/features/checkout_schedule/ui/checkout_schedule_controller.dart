@@ -60,6 +60,14 @@ class CheckoutScheduleController extends ChangeNotifier {
   DateTime get date => _query.date;
   DateTime get today => vietnamToday(_now());
   CheckoutFrame get frame => _filter.frame;
+
+  /// Đang tự theo ca đêm bắt đầu từ hôm qua. Ngày này người dùng tự chọn thì
+  /// không tính, vì sẽ không tự sang đêm mới.
+  bool get isOngoingNight =>
+      _filter.date == null &&
+      date != today &&
+      date == _filter.frame.currentDate(_now());
+
   CheckoutScheduleView get view => _query.view;
   int? get facilityId => _filter.facilityId;
 
@@ -84,16 +92,23 @@ class CheckoutScheduleController extends ChangeNotifier {
       ? _filter.facilityId != null
       : activeFacilities.length > 1;
 
-  String facilityName(int id) {
+  String facilityName(int id) => knownFacilityName(id) ?? 'Cơ sở $id';
+
+  /// Null khi chưa có tên.
+  String? knownFacilityName(int id) {
     for (final f in _facilities ?? const <Facility>[]) {
       if (f.id == id) return f.name;
     }
-    return 'Cơ sở $id';
+    return null;
   }
 
   void setDate(DateTime date) {
     if (date.isBefore(firstDate) || date.isAfter(lastDate)) return;
-    final chosen = date == today ? null : date;
+    // Sau 0 giờ, "hôm nay" của khung đêm còn là hôm qua: chọn ngày nào cũng
+    // phải ghi nhớ, không thì ngày vừa chọn bị đổi
+    final followsToday =
+        date == today && date == _filter.frame.currentDate(_now());
+    final chosen = followsToday ? null : date;
     // Vừa qua nửa đêm mà chọn đúng ngày cũ đang hiện thì vẫn phải ghi nhớ
     if (chosen == _filter.date && date == _query.date) return;
     _apply(date: () => chosen);
@@ -168,7 +183,7 @@ class CheckoutScheduleController extends ChangeNotifier {
   }
 
   CheckoutScheduleQuery _resolveQuery() => CheckoutScheduleQuery(
-    date: _filter.date ?? today,
+    date: _filter.date ?? _filter.frame.currentDate(_now()),
     fromTime: _filter.frame.from,
     toTime: _filter.frame.to,
     view: canViewFull

@@ -216,6 +216,36 @@ void main() {
     expect(find.textContaining('null'), findsNothing);
   });
 
+  testWidgets('B18: thẻ đầy đủ ghi tên cơ sở, chưa có tên thì bỏ trống', (
+    tester,
+  ) async {
+    final names = Completer<List<Facility>>();
+    final repo = FakeScheduleRepository()
+      ..onFacilities = (() => names.future)
+      ..onGet = (_) => schedule([
+        row('301'),
+        row('301', facilityId: 2),
+        row('701', facilityId: 987),
+        row('801', facilityId: 3),
+      ]);
+    await _open(tester, repo);
+    await tester.pump();
+    expect(find.text('Phòng 301'), findsNWidgets(2));
+    expect(find.textContaining('Cơ sở'), findsNothing);
+    names.complete([
+      facility(1),
+      facility(2, active: false),
+      facility(3, name: ' ', active: false),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text(' '), findsNothing);
+    // Một cơ sở đang dùng nên không có bộ chọn, chữ tìm thấy là ở thẻ
+    expect(find.text('Cơ sở Mẫu 1'), findsOneWidget);
+    expect(find.text('Cơ sở Mẫu 2'), findsOneWidget);
+    expect(find.textContaining('Cơ sở'), findsNWidgets(2));
+    expect(find.textContaining('987'), findsNothing);
+  });
+
   testWidgets('B7: chọn ngày bằng lịch, "hôm nay" theo giờ Việt Nam', (
     tester,
   ) async {
@@ -361,6 +391,68 @@ void main() {
       await tester.pump();
       expect(find.text('Hôm nay, 24/12/2026'), findsOneWidget);
       expect(repo.queries.last.date, DateTime.utc(2026, 12, 24));
+    });
+
+    testWidgets('B14: ca đêm qua 0 giờ giữ đêm, nhãn không ghi Hôm nay', (
+      tester,
+    ) async {
+      var now = DateTime.utc(2026, 12, 23, 16, 59, 50);
+      final repo = FakeScheduleRepository();
+      await _open(tester, repo, now: () => now);
+      await tester.tap(find.text('22:30–00:59'));
+      await tester.pump();
+      expect(find.text('Hôm nay, 23/12/2026'), findsOneWidget);
+
+      now = DateTime.utc(2026, 12, 23, 17, 0, 20);
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(repo.queries.last.date, DateTime.utc(2026, 12, 23));
+      expect(find.text('Đêm đang trực, 23/12/2026'), findsOneWidget);
+      expect(find.textContaining('Hôm nay'), findsNothing);
+
+      now = DateTime.utc(2026, 12, 23, 18, 0, 5);
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(repo.queries.last.date, DateTime.utc(2026, 12, 24));
+      expect(find.text('Hôm nay, 24/12/2026'), findsOneWidget);
+
+      // Tự chọn hôm qua thì nhãn chỉ ghi ngày
+      now = DateTime.utc(2026, 12, 23, 17, 30);
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(find.text('Đêm đang trực, 23/12/2026'), findsOneWidget);
+      await tester.tap(find.byTooltip('Ngày sau'));
+      await tester.pump();
+      expect(find.text('Hôm nay, 24/12/2026'), findsOneWidget);
+      await tester.tap(find.byTooltip('Ngày trước'));
+      await tester.pump();
+      expect(find.text('23/12/2026'), findsOneWidget);
+    });
+
+    testWidgets('B17: mở lại app từ nền trong ca đêm và sau 01:00', (
+      tester,
+    ) async {
+      var now = DateTime.utc(2026, 12, 23, 16, 50);
+      final repo = FakeScheduleRepository();
+      await _open(tester, repo, now: () => now);
+      await tester.tap(find.text('22:30–00:59'));
+      await tester.pump();
+      for (final (time, day, label) in [
+        (
+          DateTime.utc(2026, 12, 23, 17, 59, 59),
+          23,
+          'Đêm đang trực, 23/12/2026',
+        ),
+        (DateTime.utc(2026, 12, 23, 18), 24, 'Hôm nay, 24/12/2026'),
+      ]) {
+        sendToBackground(tester);
+        now = time;
+        await tester.pump(const Duration(minutes: 5));
+        bringToFront(tester);
+        await tester.pump();
+        expect(repo.queries.last.date, DateTime.utc(2026, 12, day));
+        expect(find.text(label), findsOneWidget);
+      }
     });
 
     testWidgets('B12: chạy nền thì ngừng, mở lại tải ngay', (tester) async {
@@ -551,6 +643,22 @@ void main() {
         expectNoClippedText(tester);
       });
     }
+
+    testWidgets('B14: nhãn đêm đang trực không bị cắt', (tester) async {
+      await tester.runAsync(loadRealFonts);
+      useSmallScreenLargeText(tester);
+      final memory = CheckoutScheduleFilterMemory()
+        ..save(1, CheckoutScheduleFilter(frame: checkoutFrames[2]));
+      await _open(
+        tester,
+        FakeScheduleRepository(),
+        memory: memory,
+        now: () => DateTime.utc(2026, 12, 23, 17, 30),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Đêm đang trực, 23/12/2026'), findsOneWidget);
+      expectNoClippedText(tester);
+    });
 
     testWidgets('khung chờ, rỗng, lỗi, bảng chọn cơ sở, menu, lịch', (
       tester,

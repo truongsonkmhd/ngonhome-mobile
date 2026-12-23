@@ -241,4 +241,107 @@ void main() {
     );
     await expectLater(api.get('/api/x'), throwsCode('NETWORK_ERROR', 0));
   });
+
+  group('put', () {
+    const key = 'khoa-mau-0001';
+    const body = {'status': 'CLEAN'};
+
+    Future<Object?> put(ApiClient api) =>
+        api.put('/api/x', body: body, idempotencyKey: key);
+
+    void expectSent(http.Request request) {
+      expect(request.method, 'PUT');
+      expect(request.url.path, '/api/x');
+      expect(request.headers['Idempotency-Key'], key);
+      expect(request.headers['Content-Type'], startsWith('application/json'));
+      expect(request.body, '{"status":"CLEAN"}');
+    }
+
+    test('Gửi token, thân và Idempotency-Key', () async {
+      final api = client((_) => jsonResponse({'ok': true}));
+      expect(await put(api), {'ok': true});
+      expect(bearerOf(requests.single), 'cu');
+      expectSent(requests.single);
+    });
+
+    test('get và post không có Idempotency-Key', () async {
+      final api = client((_) => jsonResponse({}));
+      await api.get('/api/x');
+      await api.post('/api/x', body: body);
+      expect(requests, hasLength(2));
+      for (final request in requests) {
+        expect(request.headers.containsKey('Idempotency-Key'), isFalse);
+      }
+    });
+
+    test('C20: 401 thì làm mới, gửi lại một lần cùng khoá, thân', () async {
+      final api = client(
+        (r) => bearerOf(r) == 'cu'
+            ? errorResponse(401, 'UNAUTHENTICATED')
+            : jsonResponse({'ok': true}),
+      );
+      expect(await put(api), {'ok': true});
+      expect(requests.map(bearerOf), ['cu', 'moi']);
+      requests.forEach(expectSent);
+      expect(session.refreshCalls, 1);
+    });
+
+    test('C20: 401 lần hai không lặp', () async {
+      final api = client((_) => errorResponse(401, 'UNAUTHENTICATED'));
+      await expectLater(put(api), throwsCode('UNAUTHENTICATED', 401));
+      expect(requests, hasLength(2));
+      expect(session.refreshCalls, 1);
+    });
+
+    test('C20: lần gửi lại sau 401 mất mạng thì không gửi thêm', () async {
+      final api = client(
+        (r) => bearerOf(r) == 'cu'
+            ? errorResponse(401, 'UNAUTHENTICATED')
+            : throw const SocketException('x'),
+      );
+      await expectLater(put(api), throwsCode('NETWORK_ERROR', 0));
+      expect(requests, hasLength(2));
+    });
+
+    test('Phiên đổi người khi làm mới: không gửi lại lệnh ghi', () async {
+      session.onRefresh = () {
+        session.epoch++;
+        return 'token-nguoi-khac';
+      };
+      final api = client((_) => errorResponse(401, 'UNAUTHENTICATED'));
+      await expectLater(put(api), throwsCode('SESSION_CHANGED'));
+      expect(requests, hasLength(1));
+    });
+
+    test('C18: mất mạng, quá giờ không tự gửi lại', () async {
+      final offline = client((_) => throw const SocketException('x'));
+      await expectLater(put(offline), throwsCode('NETWORK_ERROR', 0));
+      expect(requests, hasLength(1));
+
+      requests.clear();
+      final slow = client(
+        (_) => Completer<http.Response>().future,
+        timeout: const Duration(milliseconds: 20),
+      );
+      await expectLater(put(slow), throwsCode('NETWORK_ERROR', 0));
+      expect(requests, hasLength(1));
+    });
+
+    test('C23, C24: lỗi máy chủ không tự gửi lại', () async {
+      for (final (status, code) in [
+        (503, 'BUSY'),
+        (500, 'INTERNAL_ERROR'),
+        (409, 'IN_PROGRESS'),
+        (422, 'IDEMPOTENCY_KEY_REUSED'),
+        (403, 'FORBIDDEN'),
+        (404, 'NOT_FOUND'),
+      ]) {
+        requests.clear();
+        final api = client((_) => errorResponse(status, code));
+        await expectLater(put(api), throwsCode(code, status));
+        expect(requests, hasLength(1), reason: code);
+      }
+      expect(session.refreshCalls, 0);
+    });
+  });
 }

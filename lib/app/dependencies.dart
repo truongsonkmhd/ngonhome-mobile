@@ -6,6 +6,8 @@ import '../core/session/token_store.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/checkout_schedule/data/checkout_schedule_repository.dart';
 import '../features/checkout_schedule/ui/checkout_schedule_filter.dart';
+import '../features/housekeeping/data/housekeeping_repository.dart';
+import '../features/housekeeping/ui/room_board_filter.dart';
 
 /// Các đối tượng dùng chung, tạo một lần lúc mở app. Test truyền
 /// [httpClient] và [tokenStore] giả.
@@ -22,20 +24,24 @@ class AppDependencies {
     );
     api.attachSession(session);
     checkoutSchedules = HttpCheckoutScheduleRepository(api);
+    housekeeping = HttpHousekeepingRepository(api);
     session.addListener(_onSessionChanged);
   }
 
   final http.Client _http;
   late final SessionController session;
   late final CheckoutScheduleRepository checkoutSchedules;
+  late final HousekeepingRepository housekeeping;
   final checkoutFilterMemory = CheckoutScheduleFilterMemory();
+  final roomBoardFilterMemory = RoomBoardFilterMemory();
 
   /// Tự đăng xuất thì quên bộ lọc. Hết phiên thì giữ, để cùng người đó đăng
-  /// nhập lại về đúng chỗ đang xem.
+  /// nhập lại vẫn còn lựa chọn cũ.
   void _onSessionChanged() {
     if (session.status == SessionStatus.signedOut &&
         session.endReason == SessionEndReason.loggedOut) {
       checkoutFilterMemory.clear();
+      roomBoardFilterMemory.clear();
     }
   }
 

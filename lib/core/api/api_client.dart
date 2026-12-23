@@ -43,14 +43,33 @@ class ApiClient {
   }) =>
       _call('POST', path, body: body, session: authenticated ? _session : null);
 
+  /// Lệnh ghi. Chỉ tự gửi lại một lần sau 401, giữ nguyên thân và khoá; lỗi
+  /// khác thì người gọi quyết định gửi lại bằng đúng [idempotencyKey] này.
+  Future<Object?> put(
+    String path, {
+    required Object body,
+    required String idempotencyKey,
+  }) => _call(
+    'PUT',
+    path,
+    body: body,
+    idempotencyKey: idempotencyKey,
+    session: _session,
+  );
+
   Future<Object?> _call(
     String method,
     String path, {
     Map<String, String>? query,
     Object? body,
+    String? idempotencyKey,
     required SessionTokens? session,
   }) async {
     final uri = _uri(path, query);
+    // Mã hoá một lần để lần gửi lại giống hệt lần đầu
+    final bytes = body == null ? null : utf8.encode(jsonEncode(body));
+    Future<http.Response> send(String? token) =>
+        _send(method, uri, bytes, token, idempotencyKey);
     final epoch = session?.epoch;
 
     // Phiên đã đổi trong lúc chờ thì bỏ cả kết quả lẫn lỗi của lần gọi cũ
@@ -67,13 +86,13 @@ class ApiClient {
     }
 
     var token = session?.accessToken;
-    var response = await guarded(_send(method, uri, body, token));
+    var response = await guarded(send(token));
 
     if (response.statusCode == 401 && session != null) {
       final next = await guarded(session.refreshAccessToken(rejected: token));
       if (next != null) {
         token = next;
-        response = await guarded(_send(method, uri, body, token));
+        response = await guarded(send(token));
       }
     }
 
@@ -100,8 +119,9 @@ class ApiClient {
   Future<http.Response> _send(
     String method,
     Uri uri,
-    Object? body,
+    List<int>? body,
     String? token,
+    String? idempotencyKey,
   ) async {
     final abort = Completer<void>();
     final request =
@@ -109,9 +129,12 @@ class ApiClient {
           ..followRedirects = false
           ..headers['Accept'] = 'application/json';
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    if (idempotencyKey != null) {
+      request.headers['Idempotency-Key'] = idempotencyKey;
+    }
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
-      request.bodyBytes = utf8.encode(jsonEncode(body));
+      request.bodyBytes = body;
     }
     try {
       return await _http

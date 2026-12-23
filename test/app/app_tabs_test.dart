@@ -1,0 +1,166 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ngonhome_mobile/app/app_tabs.dart';
+
+import '../features/auth/ui/ui_test_support.dart';
+
+const _short = 'checkout_schedule.view_short';
+const _full = 'checkout_schedule.view_full';
+const _clean = 'housekeeping.mark_clean';
+const _dirty = 'housekeeping.mark_dirty';
+const _lead = 'housekeeping.view_all_tasks';
+const _view = 'booking.view';
+const _create = 'booking.create';
+
+const _rooms = AppTab.housekeeping;
+const _schedule = AppTab.checkoutSchedule;
+
+Future<List<AppTab>> _pumpBar(
+  WidgetTester tester, {
+  AppTab current = _rooms,
+}) async {
+  final selected = <AppTab>[];
+  await tester.pumpWidget(
+    testApp(
+      Scaffold(
+        bottomNavigationBar: AppTabBar(
+          tabs: AppTab.values,
+          current: current,
+          onSelected: selected.add,
+        ),
+      ),
+    ),
+  );
+  return selected;
+}
+
+void main() {
+  for (final (name, permissions, tabs, home) in [
+    ('C28: chỉ báo sạch', {_clean}, [_rooms], _rooms),
+    ('C28: chỉ báo bẩn', {_dirty, _view, _create}, [_rooms], _rooms),
+    ('C29: chỉ xem lịch out', {_short, _full}, [_schedule], _schedule),
+    ('C29: thêm quyền xem việc', {_short, _lead}, [_schedule], _schedule),
+    (
+      'C1: vai trò Dọn phòng',
+      {_short, _clean, _dirty},
+      [_rooms, _schedule],
+      _rooms,
+    ),
+    (
+      'C30: lễ tân',
+      {_short, _full, _clean, _dirty, _view, _create},
+      [_rooms, _schedule],
+      _schedule,
+    ),
+    (
+      'C1: quản lý nhóm dọn xem đơn, không tạo đơn',
+      {_short, _clean, _dirty, _view, _lead},
+      [_rooms, _schedule],
+      _rooms,
+    ),
+    (
+      'C30: chủ có mọi quyền',
+      {_short, _full, _clean, _dirty, _view, _create, _lead},
+      [_rooms, _schedule],
+      _schedule,
+    ),
+    (
+      'C30: xem đơn, không tạo đơn, không quản lý nhóm dọn',
+      {_short, _clean, _view},
+      [_rooms, _schedule],
+      _schedule,
+    ),
+    (
+      'C30: không xem đơn nhưng chỉ báo bẩn',
+      {_short, _dirty},
+      [_rooms, _schedule],
+      _schedule,
+    ),
+    ('C31: không có quyền nào', <String>{}, <AppTab>[], _schedule),
+    ('C31: chỉ quyền khác', {_full, _view, _lead}, <AppTab>[], _schedule),
+  ]) {
+    test('$name: thẻ và màn mở đầu', () {
+      expect(tabsFor(permissions), tabs);
+      expect(homeTabFor(permissions), home);
+    });
+  }
+
+  testWidgets('C30: bấm thẻ khác thì báo, bấm thẻ đang mở thì không', (
+    tester,
+  ) async {
+    final selected = await _pumpBar(tester);
+    await tester.tap(find.text('Dọn phòng'));
+    expect(selected, isEmpty);
+    await tester.tap(find.text('Lịch out'));
+    expect(selected, [_schedule]);
+  });
+
+  testWidgets('C35: thanh dưới đọc tên thẻ và thẻ đang mở', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pumpBar(tester, current: _schedule);
+    for (final (label, selected) in [
+      ('Dọn phòng', false),
+      ('Lịch out', true),
+    ]) {
+      final data = find.semantics
+          .byLabel(RegExp(label))
+          .evaluate()
+          .single
+          .getSemanticsData();
+      expect(data.role, SemanticsRole.tab, reason: label);
+      expect(data.hasAction(SemanticsAction.tap), isTrue, reason: label);
+      expect(
+        data.flagsCollection.isSelected,
+        selected ? Tristate.isTrue : Tristate.isFalse,
+        reason: label,
+      );
+    }
+    semantics.dispose();
+  });
+
+  group('C34: thanh dưới trên 360 dp,', () {
+    setUpAll(loadRealFonts);
+
+    for (final scale in [1.0, 1.3, 1.5, 2.0]) {
+      testWidgets('chữ ${(scale * 100).round()}%', (tester) async {
+        useSmallScreenLargeText(tester);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        for (final current in AppTab.values) {
+          await _pumpBar(tester, current: current);
+          await tester.pumpAndSettle();
+          expectNoClippedText(tester);
+          final bar = tester.getRect(find.byType(NavigationBar));
+          for (final tab in AppTab.values) {
+            final destination = find.widgetWithText(
+              NavigationDestination,
+              tab.label,
+            );
+            final icon = tester.getRect(
+              find.descendant(of: destination, matching: find.byType(Icon)),
+            );
+            final label = find.descendant(
+              of: find.text(tab.label),
+              matching: find.byType(RichText),
+            );
+            final text = tester.widget<RichText>(label);
+            // Đúng cỡ người dùng đặt, không bị NavigationBar giới hạn
+            expect(
+              text.textScaler.scale(text.text.style!.fontSize!),
+              closeTo(12 * scale, 0.01),
+            );
+            final box = tester.getRect(label);
+            expect(box.top, greaterThanOrEqualTo(icon.bottom));
+            expect(box.bottom, lessThanOrEqualTo(bar.bottom - 8));
+            expect(icon.top, greaterThanOrEqualTo(bar.top + 8));
+            final touch = tester.getSize(destination);
+            expect(touch.height, greaterThanOrEqualTo(48));
+            expect(touch.width, greaterThanOrEqualTo(48));
+          }
+        }
+      });
+    }
+  });
+}

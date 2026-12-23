@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/time/vietnam_time.dart';
+import '../../../core/ui/facility_button.dart';
+import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../data/checkout_schedule.dart';
 import '../data/checkout_schedule_repository.dart';
@@ -123,7 +125,7 @@ class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
       if (!c.allowed) {
         return const Center(
           child: SingleChildScrollView(
-            child: _StateMessage(
+            child: StateMessage(
               icon: Icons.lock_outline,
               title: 'Tài khoản của bạn chưa được xem lịch out',
             ),
@@ -137,7 +139,7 @@ class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (staleSince != null) _StaleBanner(since: staleSince),
+            if (staleSince != null) StaleBanner(since: staleSince),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: c.refresh,
@@ -169,7 +171,7 @@ class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
     final error = c.error;
     if (error != null) {
       return SliverToBoxAdapter(
-        child: _StateMessage(
+        child: StateMessage(
           icon: Icons.error_outline,
           title: error,
           action: OutlinedButton(
@@ -179,10 +181,14 @@ class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
         ),
       );
     }
-    if (schedule == null) return const SliverToBoxAdapter(child: _Skeleton());
+    if (schedule == null) {
+      return const SliverToBoxAdapter(
+        child: ListSkeleton(label: 'Đang tải lịch out'),
+      );
+    }
     if (schedule.rows.isEmpty) {
       return const SliverToBoxAdapter(
-        child: _StateMessage(
+        child: StateMessage(
           icon: Icons.event_available_outlined,
           title: 'Không có phòng trả trong khung này',
           detail: 'Chọn ngày hoặc khung giờ khác.',
@@ -216,35 +222,6 @@ class _FilterBar extends StatelessWidget {
     controller.setDate(DateTime.utc(picked.year, picked.month, picked.day));
   }
 
-  Future<void> _pickFacility(BuildContext context) async {
-    final selected = controller.facilityId;
-    // Bọc trong record để phân biệt "Tất cả" với đóng bảng mà không chọn
-    final picked = await showModalBottomSheet<({int? id})>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (context) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: 16),
-        children: [
-          for (final (id, name) in [
-            (null, 'Tất cả cơ sở'),
-            for (final f in controller.activeFacilities) (f.id, f.name),
-          ])
-            ListTile(
-              title: Text(name),
-              selected: id == selected,
-              trailing: id == selected ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.of(context).pop((id: id)),
-            ),
-        ],
-      ),
-    );
-    if (picked == null || !context.mounted) return;
-    controller.setFacility(picked.id);
-  }
-
   @override
   Widget build(BuildContext context) {
     final day = formatDateDisplay(controller.date);
@@ -253,7 +230,6 @@ class _FilterBar extends StatelessWidget {
         : controller.isOngoingNight
         ? 'Đêm đang trực, $day'
         : day;
-    final facilityId = controller.facilityId;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -284,7 +260,7 @@ class _FilterBar extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          _ChipGroup(
+          ChipGroup(
             label: 'Khung giờ',
             children: [
               for (final frame in checkoutFrames)
@@ -296,7 +272,7 @@ class _FilterBar extends StatelessWidget {
             ],
           ),
           if (controller.canViewFull)
-            _ChipGroup(
+            ChipGroup(
               label: 'Loại bản',
               children: [
                 for (final (view, label) in const [
@@ -312,75 +288,17 @@ class _FilterBar extends StatelessWidget {
             ),
           if (controller.showFacilityPicker) ...[
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => _pickFacility(context),
-              icon: const Icon(Icons.apartment_outlined),
-              label: Text(
-                facilityId == null
-                    ? 'Tất cả cơ sở'
-                    : controller.facilityName(facilityId),
-                semanticsLabel: facilityId == null
-                    ? 'Tất cả cơ sở. Chọn cơ sở'
-                    : '${controller.facilityName(facilityId)}. Chọn cơ sở',
-              ),
+            FacilityButton(
+              selectedId: controller.facilityId,
+              nameOf: controller.facilityName,
+              activeFacilities: () => controller.activeFacilities,
+              onSelected: controller.setFacility,
             ),
           ],
         ],
       ),
     );
   }
-}
-
-class _ChipGroup extends StatelessWidget {
-  const _ChipGroup({required this.label, required this.children});
-
-  final String label;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    explicitChildNodes: true,
-    label: label,
-    child: Wrap(spacing: 8, runSpacing: 4, children: children),
-  );
-}
-
-class _StaleBanner extends StatelessWidget {
-  const _StaleBanner({required this.since});
-
-  final DateTime since;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    container: true,
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: AppColors.warningBackground,
-        border: Border(bottom: BorderSide(color: AppColors.warningBorder)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            const Icon(
-              Icons.sync_problem_outlined,
-              size: 20,
-              color: AppColors.warningText,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Chưa cập nhật được, dữ liệu lúc ${formatVietnamTime(since)}',
-                style: const TextStyle(color: AppColors.warningText),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 class _Footer extends StatelessWidget {
@@ -414,91 +332,6 @@ class _Footer extends StatelessWidget {
           ),
         ],
       ),
-    ),
-  );
-}
-
-class _StateMessage extends StatelessWidget {
-  const _StateMessage({
-    required this.icon,
-    required this.title,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final detail = this.detail;
-    final action = this.action;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
-      child: Column(
-        children: [
-          Icon(icon, size: 32, color: AppColors.textMuted),
-          const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              title,
-              style: text.titleMedium,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          if (detail != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              detail,
-              style: text.bodyMedium?.copyWith(color: AppColors.textMuted),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 16), action],
-        ],
-      ),
-    );
-  }
-}
-
-/// Khung chờ, đứng yên.
-class _Skeleton extends StatelessWidget {
-  const _Skeleton();
-
-  static Widget _bar(double width) => Container(
-    width: width,
-    height: 14,
-    decoration: BoxDecoration(
-      color: AppColors.kim100,
-      borderRadius: BorderRadius.circular(4),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Đang tải lịch out',
-    container: true,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < 4; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [_bar(160), const SizedBox(height: 12), _bar(220)],
-                ),
-              ),
-            ),
-          ),
-      ],
     ),
   );
 }

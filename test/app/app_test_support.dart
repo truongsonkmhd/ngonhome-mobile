@@ -12,6 +12,10 @@ import '../core/support/fake_server.dart';
 
 const schedulePath = '/api/checkout-schedule';
 const facilitiesPath = '/api/facilities';
+const roomsPath = '/api/housekeeping/rooms';
+
+/// Báo sạch, báo bẩn phòng 301. Máy chủ giả nhận lệnh nhưng không đổi phòng.
+const statusPath = '/api/rooms/301/housekeeping-status';
 
 /// Cả app thật nối vào máy chủ giả có hai nhân viên, id 1 và 2. Token cấp ra
 /// gắn với từng người: `access-<id><lần cấp>`, token lạ thì 401.
@@ -19,8 +23,14 @@ const facilitiesPath = '/api/facilities';
 /// Mượn [FakeServer] phần đường dẫn, nhật ký yêu cầu và kho token; phiên và
 /// client là của [AppDependencies]. Phải tạo trong thân testWidgets.
 class TestApp {
-  TestApp({String? storedToken, this.mustChange = false})
-    : server = FakeServer(storedToken: storedToken) {
+  TestApp({
+    String? storedToken,
+    this.mustChange = false,
+    this.permissions = const {
+      'checkout_schedule.view_short',
+      'checkout_schedule.view_full',
+    },
+  }) : server = FakeServer(storedToken: storedToken) {
     server.routes.addAll({
       FakeServer.login: (r) =>
           _issue(bodyOf(r)['username'] == userName(2) ? 2 : 1),
@@ -39,10 +49,32 @@ class TestApp {
       FakeServer.me: _authed(
         (id, _) => jsonResponse({
           ...meJson(id: id, username: userName(id), mustChange: mustChange),
-          'permissions': [
-            'checkout_schedule.view_short',
-            'checkout_schedule.view_full',
+          'permissions': [...permissions],
+        }),
+      ),
+      roomsPath: _authed(
+        (id, _) => jsonResponse({
+          'items': [
+            for (final (code, status) in [
+              ('30$id', 'DIRTY'),
+              ('40$id', 'CLEAN'),
+            ])
+              {
+                'roomId': int.parse(code),
+                'roomCode': code,
+                'facilityId': 1,
+                'housekeepingStatus': status,
+                'salesSuspended': false,
+                'occupied': false,
+              },
           ],
+        }),
+      ),
+      statusPath: _authed(
+        (_, r) => jsonResponse({
+          'roomId': 301,
+          'status': bodyOf(r)['status'],
+          'changed': true,
         }),
       ),
       facilitiesPath: _authed(
@@ -106,6 +138,9 @@ class TestApp {
   bool offline = false;
   bool mustChange;
 
+  /// Quyền của người đăng nhập kế tiếp.
+  Set<String> permissions;
+
   /// False: máy chủ đã huỷ mọi phiên, cả access lẫn refresh token.
   bool sessionsAlive = true;
 
@@ -149,4 +184,10 @@ class TestApp {
 
 final loginButton = find.widgetWithText(FilledButton, 'Đăng nhập');
 final scheduleTitle = find.widgetWithText(AppBar, 'Lịch out');
+final roomsTitle = find.widgetWithText(AppBar, 'Dọn phòng');
+final tabBar = find.byType(NavigationBar);
+
+/// Nhãn thẻ trên thanh dưới.
+Finder tabLabel(String label) =>
+    find.descendant(of: tabBar, matching: find.text(label));
 final spinner = find.byType(CircularProgressIndicator);

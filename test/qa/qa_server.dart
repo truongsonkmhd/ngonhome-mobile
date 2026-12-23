@@ -1,6 +1,7 @@
 // Máy chủ giả của QA, viết theo docs/api/openapi.yaml, AppAuthController,
-// AuthService, RefreshTokenService, PasswordChangeRequiredFilter và
-// CheckoutScheduleService. Không dùng lại đồ giả của các test khác.
+// AuthService, RefreshTokenService, PasswordChangeRequiredFilter,
+// CheckoutScheduleService, HousekeepingService và IdempotencyService. Không
+// dùng lại đồ giả của các test khác.
 import 'dart:async';
 import 'dart:convert';
 
@@ -10,6 +11,9 @@ import 'package:http/http.dart' as http;
 const permShort = 'checkout_schedule.view_short';
 const permFull = 'checkout_schedule.view_full';
 const permMoney = 'money.view';
+const permBooking = 'booking.view';
+const permClean = 'housekeeping.mark_clean';
+const permDirty = 'housekeeping.mark_dirty';
 
 class QaUser {
   QaUser({
@@ -56,14 +60,67 @@ class QaOrder {
   final String? nextCheckInAt;
 }
 
+/// Một phòng trong cơ sở dữ liệu giả.
+class QaRoom {
+  QaRoom(
+    this.id,
+    this.code,
+    this.status, {
+    this.facilityId = 1,
+    this.changedAt,
+    this.changedBy,
+    this.salesSuspended = false,
+    this.guestName,
+    this.foodNote,
+    this.foodReportedAt,
+    this.foodReportedBy,
+  });
+
+  final int id;
+  final String code;
+  final int facilityId;
+
+  /// CLEAN hoặc DIRTY.
+  String status;
+  DateTime? changedAt;
+  String? changedBy;
+  final bool salesSuspended;
+
+  /// Khác null là đang có khách.
+  final String? guestName;
+  final String? foodNote;
+  final DateTime? foodReportedAt;
+  final String? foodReportedBy;
+}
+
+/// Một lần bảng phòng thật sự bị ghi.
+typedef QaWrite = ({int roomId, String status, String by});
+
+/// Lý do máy chủ từ chối một lệnh báo phòng mà chưa ghi gì.
+enum QaRefusal { busy, inProgress, internal }
+
 class QaCall {
-  QaCall(this.method, this.path, this.query, this.bearer, this.body);
+  QaCall(
+    this.method,
+    this.path,
+    this.query,
+    this.bearer,
+    this.body, {
+    this.raw = '',
+    this.key,
+  });
 
   final String method;
   final String path;
   final Map<String, String> query;
   final String? bearer;
   final Map<String, Object?> body;
+
+  /// Thân đúng như gửi trên đường truyền.
+  final String raw;
+
+  /// Tiêu đề Idempotency-Key.
+  final String? key;
 
   /// null: máy chủ chưa xử lý hoặc yêu cầu không tới nơi.
   int? status;
@@ -116,6 +173,15 @@ class QaServer extends http.BaseClient {
   /// Máy chủ xử lý xong nhưng câu trả lời không về tới app.
   final Set<String> loseReplyOnce = {};
 
+  /// Yêu cầu kế tiếp tới đường dẫn này bị rơi trước khi tới máy chủ.
+  final Set<String> dropRequestOnce = {};
+
+  /// Như [loseReplyOnce] nhưng chọn theo câu trả lời; tự gỡ sau lần đầu.
+  bool Function(QaCall call)? loseReplyWhen;
+
+  /// Lệnh báo phòng kế tiếp bị từ chối, giao dịch huỷ nên không ghi gì.
+  QaRefusal? refuseWriteOnce;
+
   /// Đường dẫn đang trả 503.
   final Set<String> down = {};
 
@@ -132,6 +198,13 @@ class QaServer extends http.BaseClient {
   Completer<void>? Function(QaCall call)? holdReply;
 
   List<QaOrder> Function(String date) orders = (_) => const [];
+
+  /// Theo thứ tự máy chủ trả về.
+  List<QaRoom> rooms = [];
+
+  /// Mọi lần ghi thật, kể cả lần CLEAN lên CLEAN chỉ đổi giờ dọn.
+  final List<QaWrite> writes = [];
+  final _idempotency = <(String, String, String), (String, Object)>{};
   String Function(String date, String view)? text;
 
   List<Map<String, Object?>> facilities = [
@@ -170,6 +243,15 @@ class QaServer extends http.BaseClient {
     permissions: {permShort},
   );
 
+  /// Vai trò Dọn phòng mặc định.
+  static QaUser cleaner() => QaUser(
+    id: 3,
+    username: 'donphong.c',
+    password: 'mat-khau-mau-c',
+    displayName: 'Dọn Phòng C',
+    permissions: {permShort, permClean, permDirty},
+  );
+
   // Đồng hồ giả của testWidgets, tiến theo pump.
   DateTime get _now => TestWidgetsFlutterBinding.instance.clock.now();
 
@@ -177,6 +259,14 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get schedules => to('/api/checkout-schedule');
   Iterable<QaCall> get refreshes => to('/api/auth/app/refresh');
   Iterable<QaCall> get logins => to('/api/auth/app/login');
+  Iterable<QaCall> get roomLists => to('/api/housekeeping/rooms');
+  Iterable<QaCall> get puts => calls.where((c) => c.method == 'PUT');
+
+  QaRoom room(int id) => rooms.singleWhere((r) => r.id == id);
+
+  /// Người khác báo phòng từ máy của họ.
+  void markByOther(int roomId, String status) =>
+      _setRoom(room(roomId), status, 'nguoi.khac');
 
   /// Mọi access token đang có hết hạn ngay, phiên vẫn sống.
   void expireAccessTokens() {
@@ -220,18 +310,27 @@ class QaServer extends http.BaseClient {
       request.url.queryParameters,
       auth?.replaceFirst('Bearer ', ''),
       raw.isEmpty ? const {} : (jsonDecode(raw) as Map<String, Object?>),
+      raw: raw,
+      key: request.headers.entries
+          .where((h) => h.key.toLowerCase() == 'idempotency-key')
+          .map((h) => h.value)
+          .firstOrNull,
     );
     calls.add(call);
     if (offline) throw http.ClientException('mất mạng', request.url);
     await Future<void>.delayed(uplink);
-    if (offline) throw http.ClientException('mất mạng', request.url);
+    if (offline || dropRequestOnce.remove(call.path)) {
+      throw http.ClientException('mất mạng', request.url);
+    }
 
     final reply = _handle(call);
     call.status = reply.status;
     final hold = holdReply?.call(call);
     if (hold != null) await hold.future;
     await Future<void>.delayed(downlink);
-    if (loseReplyOnce.remove(call.path) || offline) {
+    final lost = loseReplyWhen?.call(call) ?? false;
+    if (lost) loseReplyWhen = null;
+    if (loseReplyOnce.remove(call.path) || lost || offline) {
       throw http.ClientException('đứt kết nối', request.url);
     }
     final bytes = reply.json == null
@@ -304,6 +403,13 @@ class QaServer extends http.BaseClient {
         return _Reply(200, {'items': facilities});
       case 'GET /api/checkout-schedule':
         return _schedule(user, call);
+      case 'GET /api/housekeeping/rooms':
+        return _rooms(user, call);
+    }
+    final target = RegExp(r'^/api/rooms/(\d+)/housekeeping-status$')
+        .firstMatch(call.path);
+    if (call.method == 'PUT' && target != null) {
+      return _setStatus(user, int.parse(target[1]!), call);
     }
     return _error(404, 'NOT_FOUND', 'Không tìm thấy.');
   }
@@ -438,5 +544,126 @@ class QaServer extends http.BaseClient {
       'roomCount': rows.length,
       'text': text?.call(date, view!) ?? 'Lịch out $date\nTổng: ${rows.length}',
     });
+  }
+
+  _Reply get _forbidden =>
+      _error(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này.');
+
+  _Reply _rooms(QaUser user, QaCall call) {
+    if (!user.permissions.contains(permShort)) return _forbidden;
+    final facility = call.query['facilityId'];
+    final facilityId = int.tryParse(facility ?? '');
+    final status = call.query['status'];
+    if ((facility != null && (facilityId == null || facilityId < 1)) ||
+        !const [null, 'CLEAN', 'DIRTY'].contains(status)) {
+      return _error(400, 'BAD_REQUEST', 'Dữ liệu gửi lên chưa hợp lệ.');
+    }
+    final names = leakInShort || user.permissions.contains(permBooking);
+    return _Reply(200, {
+      'items': [
+        for (final r in rooms)
+          if ((facilityId == null || r.facilityId == facilityId) &&
+              (status == null || r.status == status))
+            <String, Object?>{
+              'roomId': r.id,
+              'roomCode': r.code,
+              'facilityId': r.facilityId,
+              'housekeepingStatus': r.status,
+              'changedAt': r.changedAt?.toUtc().toIso8601String(),
+              'changedBy': r.changedBy,
+              'salesSuspended': r.salesSuspended,
+              'occupied': r.guestName != null,
+              if (names) 'guestName': ?r.guestName,
+              'foodNote': r.foodNote,
+              'foodReportedAt': r.foodReportedAt?.toUtc().toIso8601String(),
+              'foodReportedBy': r.foodReportedBy,
+            },
+      ],
+    });
+  }
+
+  /// Thứ tự kiểm như máy chủ: thân, quyền, khoá, rồi mới tới phòng. Lỗi thì
+  /// giao dịch huỷ, khoá không được lưu.
+  _Reply _setStatus(QaUser user, int id, QaCall call) {
+    final target = call.body['status'];
+    if (target == null) {
+      return _error(400, 'VALIDATION_FAILED', 'Dữ liệu gửi lên chưa hợp lệ.');
+    }
+    if (target is! String || !const ['CLEAN', 'DIRTY'].contains(target)) {
+      return _error(400, 'BAD_REQUEST', 'Dữ liệu gửi lên chưa hợp lệ.');
+    }
+    if (!user.permissions.contains(permClean) ||
+        (target == 'DIRTY' && !user.permissions.contains(permDirty))) {
+      return _forbidden;
+    }
+    final key = call.key;
+    if (key == null || !RegExp(r'^[A-Za-z0-9_-]{8,128}$').hasMatch(key)) {
+      return _error(
+        400,
+        'IDEMPOTENCY_KEY_INVALID',
+        'Thiếu hoặc sai tiêu đề Idempotency-Key (8 đến 128 ký tự chữ, số, '
+            'gạch ngang, gạch dưới).',
+      );
+    }
+    final refusal = refuseWriteOnce;
+    refuseWriteOnce = null;
+    switch (refusal) {
+      case QaRefusal.busy:
+        return _Reply(
+          503,
+          {'code': 'BUSY', 'message': 'Hệ thống đang bận, bấm thử lại.'},
+          {'retry-after': '1'},
+        );
+      case QaRefusal.inProgress:
+        return _error(
+          409,
+          'IN_PROGRESS',
+          'Yêu cầu này đang được xử lý, vui lòng chờ giây lát.',
+        );
+      case QaRefusal.internal:
+        return _Reply(500, {
+          'code': 'INTERNAL_ERROR',
+          'message':
+              'Hệ thống gặp lỗi. Hãy thử lại; nếu vẫn lỗi, báo kèm mã tra cứu.',
+          'traceId': 'vet-mau-2',
+        });
+      case null:
+        break;
+    }
+    final slot = (user.username, call.path, key);
+    final stored = _idempotency[slot];
+    if (stored != null) {
+      final (sent, result) = stored;
+      return sent == target
+          ? _Reply(200, result)
+          : _error(
+              422,
+              'IDEMPOTENCY_KEY_REUSED',
+              'Khoá chống trùng này đã được dùng cho một yêu cầu có nội dung '
+                  'khác.',
+            );
+    }
+    final room = rooms.where((r) => r.id == id).firstOrNull;
+    if (room == null) return _error(404, 'NOT_FOUND', 'Không tìm thấy phòng.');
+    final result = {
+      'roomId': id,
+      'status': target,
+      'changed': _setRoom(room, target, user.username),
+    };
+    _idempotency[slot] = (target, result);
+    return _Reply(200, result);
+  }
+
+  /// Trả true khi trạng thái đổi thật. CLEAN lên CLEAN vẫn ghi lại giờ dọn.
+  bool _setRoom(QaRoom room, String status, String by) {
+    final changed = room.status != status;
+    if (!changed && status == 'DIRTY') return false;
+    room
+      ..status = status
+      // Giờ thật như app đọc; đồng hồ giả của testWidgets bắt đầu từ 2015
+      ..changedAt = DateTime.now()
+      ..changedBy = by;
+    writes.add((roomId: room.id, status: status, by: by));
+    return changed;
   }
 }

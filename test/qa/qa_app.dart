@@ -49,16 +49,18 @@ class QaApp {
     addTearDown(dependencies.dispose);
   }
 
-  /// Mở app khi [user] đã đăng nhập từ trước, chờ vào Lịch out.
+  /// Mở app khi [user] đã đăng nhập từ trước, chờ vào màn có thanh trên là
+  /// [landing], mặc định là Lịch out.
   static Future<QaApp> signedIn(
     WidgetTester tester,
     QaServer server, {
     QaUser? user,
+    Finder? landing,
   }) async {
     final token = server.issueRefreshFor(user ?? server.users.first);
     final app = QaApp(tester, server, QaTokenStore(token));
     await app.open();
-    expect(scheduleBar, findsOneWidget);
+    expect(landing ?? scheduleBar, findsOneWidget);
     return app;
   }
 
@@ -172,6 +174,7 @@ class QaApp {
 final loginButton = find.widgetWithText(FilledButton, 'Đăng nhập');
 final changeButton = find.widgetWithText(FilledButton, 'Đổi mật khẩu');
 final scheduleBar = find.widgetWithText(AppBar, 'Lịch out');
+final roomsBar = find.widgetWithText(AppBar, 'Dọn phòng');
 const expiredText = 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.';
 const networkText =
     'Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.';

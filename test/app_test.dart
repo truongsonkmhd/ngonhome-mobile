@@ -42,6 +42,63 @@ Future<void> _pumpUntilSignedOut(WidgetTester tester, TestApp app) async {
   await tester.pump();
 }
 
+const _cleaner = {
+  'checkout_schedule.view_short',
+  'housekeeping.mark_clean',
+  'housekeeping.mark_dirty',
+};
+const _receptionist = {
+  ..._cleaner,
+  'checkout_schedule.view_full',
+  'booking.view',
+  'booking.create',
+};
+
+/// App của người 1 đã đăng nhập từ trước, chờ tải xong màn mở đầu.
+Future<TestApp> _openAs(WidgetTester tester, Set<String> permissions) async {
+  final app = TestApp(storedToken: TestApp.stored, permissions: permissions);
+  await app.open(tester);
+  await tester.pumpAndSettle();
+  return app;
+}
+
+Future<void> _tapTab(WidgetTester tester, String label) async {
+  await tester.tap(tabLabel(label));
+  await tester.pumpAndSettle();
+}
+
+/// Mở hộp xác nhận báo sạch phòng 301.
+Future<void> _openCleanDialog(WidgetTester tester) async {
+  await tester.tap(find.widgetWithText(FilledButton, 'Đã dọn xong'));
+  await tester.pumpAndSettle();
+  expect(find.byType(AlertDialog), findsOneWidget);
+}
+
+final _confirmButton = find.descendant(
+  of: find.byType(AlertDialog),
+  matching: find.byType(FilledButton),
+);
+
+/// Chạm vào đúng chỗ thẻ Lịch out, dù có gì che hay không.
+Future<void> _pokeScheduleTab(WidgetTester tester) async {
+  await tester.tapAt(tester.getCenter(tabLabel('Lịch out')));
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+/// Đếm số lần app xin hệ điều hành cho thoát.
+List<String> _recordExits(WidgetTester tester) {
+  final exits = <String>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'SystemNavigator.pop') exits.add(call.method);
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return exits;
+}
+
 void main() {
   testWidgets('A1: đăng nhập vào Lịch out, token nằm trong kho', (
     tester,
@@ -365,6 +422,305 @@ void main() {
     });
   });
 
+  testWidgets('C1: vai trò Dọn phòng mở app vào Dọn phòng', (tester) async {
+    final app = await _openAs(tester, _cleaner);
+    expect(roomsTitle, findsOneWidget);
+    expect(find.text('Phòng 301'), findsOneWidget);
+    expect(app.server.to(roomsPath).single.url.queryParameters, isEmpty);
+    expect(app.server.to(schedulePath), hasLength(1));
+    expect(app.lastQuery, {
+      'date': isoDate(vietnamToday()),
+      'fromTime': '00:00',
+      'toTime': '23:59',
+      'view': 'SHORT',
+    });
+    expect(tabLabel('Dọn phòng'), findsOneWidget);
+    expect(tabLabel('Lịch out'), findsOneWidget);
+  });
+
+  testWidgets('C28: thiếu view_short: hiện câu, không thanh dưới, không gọi', (
+    tester,
+  ) async {
+    final app = await _openAs(tester, {'housekeeping.mark_clean'});
+    expect(roomsTitle, findsOneWidget);
+    expect(
+      find.textContaining('chưa được xem danh sách phòng'),
+      findsOneWidget,
+    );
+    expect(tabBar, findsNothing);
+    await _sendLink(tester, '/lich-out');
+    await tester.pumpAndSettle();
+    expect(roomsTitle, findsOneWidget);
+    await tester.pump(const Duration(minutes: 1));
+    for (final path in [roomsPath, schedulePath, facilitiesPath]) {
+      expect(app.server.to(path), isEmpty, reason: path);
+    }
+  });
+
+  testWidgets('C29: chỉ có view_short: liên kết /don-phong bị đưa về', (
+    tester,
+  ) async {
+    tester.platformDispatcher.defaultRouteNameTestValue = '/don-phong';
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+    final app = await _openAs(tester, {'checkout_schedule.view_short'});
+    expect(scheduleTitle, findsOneWidget);
+    expect(tabBar, findsNothing);
+    final calls = app.server.to(schedulePath).length;
+    await _sendLink(tester, '/don-phong');
+    await tester.pumpAndSettle();
+    expect(scheduleTitle, findsOneWidget);
+    expect(roomsTitle, findsNothing);
+    expect(app.server.to(roomsPath), isEmpty);
+    expect(app.server.to(schedulePath), hasLength(calls));
+  });
+
+  group('C30: có cả hai thẻ,', () {
+    testWidgets('đổi thẻ còn bộ lọc, chỉ thẻ đang mở tự tải', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      expect(scheduleTitle, findsOneWidget);
+      expect(app.server.to(roomsPath), isEmpty);
+      await tester.tap(find.text('17:00–22:29'));
+      await tester.pumpAndSettle();
+
+      await _tapTab(tester, 'Dọn phòng');
+      expect(roomsTitle, findsOneWidget);
+      expect(scheduleTitle, findsNothing);
+      await tester.tap(find.text('Bẩn (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Phòng 401'), findsNothing);
+
+      var before = app.server.requests.length;
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(app.server.requests.skip(before).map((r) => r.url.path), [
+        roomsPath,
+        schedulePath,
+      ]);
+      expect(app.lastQuery['fromTime'], '00:00');
+
+      await _tapTab(tester, 'Lịch out');
+      expect(scheduleTitle, findsOneWidget);
+      expect(app.lastQuery['fromTime'], '17:00');
+      before = app.server.requests.length;
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(app.server.requests.skip(before).map((r) => r.url.path), [
+        schedulePath,
+      ]);
+      expect(app.lastQuery['fromTime'], '17:00');
+
+      await _tapTab(tester, 'Dọn phòng');
+      expect(find.text('Phòng 301'), findsOneWidget);
+      expect(find.text('Phòng 401'), findsNothing);
+    });
+
+    testWidgets('bấm thẻ đang mở hay liên kết lạ thì giữ nguyên màn', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Dọn phòng');
+      final calls = app.server.requests.length;
+      await _tapTab(tester, 'Dọn phòng');
+      for (final link in ['/don-phong?x=1', '/la', '/dang-nhap']) {
+        await _sendLink(tester, link);
+        await tester.pumpAndSettle();
+        expect(roomsTitle, findsOneWidget, reason: link);
+      }
+      expect(app.server.requests, hasLength(calls));
+      await _sendLink(tester, '/lich-out');
+      await tester.pumpAndSettle();
+      expect(scheduleTitle, findsOneWidget);
+    });
+
+    testWidgets('Back thoát app, không quay lại thẻ trước', (tester) async {
+      await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Dọn phòng');
+      final exits = _recordExits(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(exits, hasLength(1));
+      expect(scheduleTitle, findsNothing);
+    });
+
+    testWidgets('đang đăng xuất thì thanh dưới không bấm được', (tester) async {
+      final app = await _openAs(tester, _cleaner);
+      final gate = Completer<void>();
+      final logout = app.server.routes[FakeServer.logout]!;
+      app.server.routes[FakeServer.logout] = (r) async {
+        await gate.future;
+        return logout(r);
+      };
+      await _tapLogout(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Đang đăng xuất…'), findsOneWidget);
+      await _pokeScheduleTab(tester);
+      expect(roomsTitle, findsOneWidget);
+      expect(scheduleTitle, findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+      expect(tabBar, findsNothing);
+    });
+  });
+
+  testWidgets('C31: không có quyền nào: Lịch out báo chưa được xem', (
+    tester,
+  ) async {
+    final app = await _openAs(tester, {});
+    expect(scheduleTitle, findsOneWidget);
+    expect(
+      find.text('Tài khoản của bạn chưa được xem lịch out'),
+      findsOneWidget,
+    );
+    expect(tabBar, findsNothing);
+    await _sendLink(tester, '/don-phong');
+    await tester.pumpAndSettle();
+    expect(scheduleTitle, findsOneWidget);
+    expect(app.server.to(schedulePath), isEmpty);
+    expect(app.server.to(roomsPath), isEmpty);
+  });
+
+  group('C32: hộp xác nhận', () {
+    testWidgets('đang mở: không chạm được thanh dưới, Back chỉ đóng hộp', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _cleaner);
+      final exits = _recordExits(tester);
+      await _openCleanDialog(tester);
+      await _pokeScheduleTab(tester);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(roomsTitle, findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(roomsTitle, findsOneWidget);
+      expect(exits, isEmpty);
+      expect(app.server.to(statusPath), isEmpty);
+    });
+
+    testWidgets('đang gửi: không chạm được thanh dưới, Back không đóng; hết '
+        'phiên thì mất cùng dữ liệu', (tester) async {
+      final app = await _openAs(tester, _cleaner);
+      final exits = _recordExits(tester);
+      final gate = Completer<void>();
+      final put = app.server.routes[statusPath]!;
+      app.server.routes[statusPath] = (r) async {
+        await gate.future;
+        return put(r);
+      };
+      await _openCleanDialog(tester);
+      await tester.tap(_confirmButton);
+      await tester.pump();
+      expect(find.text('Đang gửi…'), findsOneWidget);
+      await _pokeScheduleTab(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Đang gửi…'), findsOneWidget);
+      expect(roomsTitle, findsOneWidget);
+      expect(exits, isEmpty);
+
+      app.sessionsAlive = false;
+      gate.complete();
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.byType(AlertDialog, skipOffstage: false), findsNothing);
+      expect(find.textContaining('301', skipOffstage: false), findsNothing);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+      expect(app.server.to(statusPath), hasLength(1));
+    });
+
+    testWidgets('đang mở mà lần tự tải gặp hết phiên thì hộp mất', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _cleaner);
+      await _openCleanDialog(tester);
+      app.sessionsAlive = false;
+      await tester.pump(const Duration(seconds: 30));
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.byType(AlertDialog, skipOffstage: false), findsNothing);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+  });
+
+  group('C33: Dọn phòng', () {
+    testWidgets('người sau không thấy phòng, câu báo, bộ lọc của người trước', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _cleaner);
+      await tester.tap(find.text('Bẩn (1)'));
+      await tester.pumpAndSettle();
+      await _openCleanDialog(tester);
+      await tester.tap(_confirmButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Phòng 301 đã chuyển sang Sạch'), findsOneWidget);
+
+      await _tapLogout(tester);
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.textContaining('301', skipOffstage: false), findsNothing);
+      await tester.pumpAndSettle();
+
+      final gate = Completer<void>();
+      final rooms = app.server.routes[roomsPath]!;
+      app.server.routes[roomsPath] = (r) async {
+        await gate.future;
+        return rooms(r);
+      };
+      await app.logIn(tester, id: 2);
+      expect(roomsTitle, findsOneWidget);
+      expect(find.textContaining('301'), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Phòng 302'), findsOneWidget);
+      expect(find.text('Phòng 402'), findsOneWidget);
+      expect(find.textContaining('301'), findsNothing);
+    });
+
+    testWidgets('tự đăng xuất thì chính người đó cũng về mặc định', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _cleaner);
+      await tester.tap(find.text('Bẩn (1)'));
+      await tester.pumpAndSettle();
+      await _tapLogout(tester);
+      await tester.pumpAndSettle();
+      await app.logIn(tester);
+      expect(find.text('Phòng 401'), findsOneWidget);
+    });
+
+    testWidgets('hết phiên, cùng người đăng nhập lại: về màn mở đầu, còn bộ '
+        'lọc', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Dọn phòng');
+      await tester.tap(find.text('Bẩn (1)'));
+      await tester.pumpAndSettle();
+      app.sessionsAlive = false;
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(find.text(sessionExpiredNotice), findsOneWidget);
+
+      await app.logIn(tester);
+      expect(scheduleTitle, findsOneWidget);
+      await _tapTab(tester, 'Dọn phòng');
+      expect(find.text('Phòng 301'), findsOneWidget);
+      expect(find.text('Phòng 401'), findsNothing);
+    });
+
+    testWidgets('hết phiên, người khác ít quyền hơn vào đúng màn của mình', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _cleaner);
+      app.sessionsAlive = false;
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      app.permissions = {'checkout_schedule.view_short'};
+      await app.logIn(tester, id: 2);
+      expect(scheduleTitle, findsOneWidget);
+      expect(tabBar, findsNothing);
+    });
+  });
+
   group('Cấu hình máy chủ:', () {
     for (final (raw, isRelease, message) in [
       ('', false, 'Chưa cấu hình địa chỉ máy chủ (API_BASE_URL).'),
@@ -413,6 +769,17 @@ void main() {
       expectNoClippedText(tester);
       final size = tester.getSize(find.widgetWithText(FilledButton, 'Thử lại'));
       expect(size.height, greaterThanOrEqualTo(48));
+    });
+
+    testWidgets('C34: thanh dưới trong app ở cả hai thẻ', (tester) async {
+      useSmallScreenLargeText(tester);
+      await _openAs(tester, _receptionist);
+      for (final label in ['Lịch out', 'Dọn phòng']) {
+        await _tapTab(tester, label);
+        expect(find.widgetWithText(AppBar, label), findsOneWidget);
+        expectNoClippedText(tester);
+        expect(tester.getRect(tabBar).bottom, 800);
+      }
     });
 
     testWidgets('màn lỗi cấu hình', (tester) async {

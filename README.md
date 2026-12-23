@@ -21,7 +21,7 @@ Mã ứng dụng `vn.ngonhome.ngonhome_mobile` là mã tạm cho lúc phát tri�
 
 ## Bộ điều phối
 
-- 9 subagent `wm-*` trong `.claude/agents/`
+- 10 subagent `wm-*` (có `wm-pm` tự phân việc) trong `.claude/agents/`
 - Skill `/flutter-migrate` trong `.claude/skills/flutter-migrate/`
 
 Mã web nằm ở kho `tam_sang_automation`, đặt cạnh kho này trên máy (`../tam_sang_automation`). Skill chỉ đọc kho web, không ghi vào đó.

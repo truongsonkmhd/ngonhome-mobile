@@ -1,0 +1,30 @@
+// Giờ Việt Nam cố định +07:00, không có giờ mùa hè. Không dùng múi giờ máy.
+// Ngày (không có giờ) là DateTime.utc(năm, tháng, ngày).
+
+const _vietnamOffset = Duration(hours: 7);
+
+DateTime _inVietnam(DateTime instant) => instant.toUtc().add(_vietnamOffset);
+
+String _two(int value) => value.toString().padLeft(2, '0');
+
+String _four(int value) => value.toString().padLeft(4, '0');
+
+/// Hôm nay theo giờ Việt Nam.
+DateTime vietnamToday([DateTime? now]) {
+  final local = _inVietnam(now ?? DateTime.now());
+  return DateTime.utc(local.year, local.month, local.day);
+}
+
+/// `yyyy-MM-dd`, dạng gửi lên API.
+String isoDate(DateTime date) =>
+    '${_four(date.year)}-${_two(date.month)}-${_two(date.day)}';
+
+/// `HH:mm` theo giờ Việt Nam.
+String formatVietnamTime(DateTime instant) {
+  final local = _inVietnam(instant);
+  return '${_two(local.hour)}:${_two(local.minute)}';
+}
+
+/// `dd/MM/yyyy`, dạng hiện trên màn.
+String formatDateDisplay(DateTime date) =>
+    '${_two(date.day)}/${_two(date.month)}/${_four(date.year)}';

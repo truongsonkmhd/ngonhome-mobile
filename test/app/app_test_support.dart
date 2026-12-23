@@ -1,0 +1,152 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ngonhome_mobile/app/app.dart';
+import 'package:ngonhome_mobile/app/dependencies.dart';
+import 'package:ngonhome_mobile/core/session/session_controller.dart';
+
+import '../core/support/fake_server.dart';
+
+const schedulePath = '/api/checkout-schedule';
+const facilitiesPath = '/api/facilities';
+
+/// Cả app thật nối vào máy chủ giả có hai nhân viên, id 1 và 2. Token cấp ra
+/// gắn với từng người: `access-<id><lần cấp>`, token lạ thì 401.
+///
+/// Mượn [FakeServer] phần đường dẫn, nhật ký yêu cầu và kho token; phiên và
+/// client là của [AppDependencies]. Phải tạo trong thân testWidgets.
+class TestApp {
+  TestApp({String? storedToken, this.mustChange = false})
+    : server = FakeServer(storedToken: storedToken) {
+    server.routes.addAll({
+      FakeServer.login: (r) =>
+          _issue(bodyOf(r)['username'] == userName(2) ? 2 : 1),
+      FakeServer.refresh: (r) {
+        final token = bodyOf(r)['refreshToken']! as String;
+        // Token dùng một lần
+        return sessionsAlive && token == _refreshToken
+            ? _issue(int.parse(token.split('-')[1][0]))
+            : errorResponse(401, 'UNAUTHENTICATED', 'Phiên đã hết hạn');
+      },
+      FakeServer.changePassword: _authed((id, _) {
+        mustChange = false;
+        return _issue(id);
+      }),
+      FakeServer.logout: _authed((_, _) => http.Response('', 204)),
+      FakeServer.me: _authed(
+        (id, _) => jsonResponse({
+          ...meJson(id: id, username: userName(id), mustChange: mustChange),
+          'permissions': [
+            'checkout_schedule.view_short',
+            'checkout_schedule.view_full',
+          ],
+        }),
+      ),
+      facilitiesPath: _authed(
+        (_, _) => jsonResponse({
+          'items': [
+            for (final id in [1, 2])
+              {
+                'id': id,
+                'name': 'Cơ sở Mẫu $id',
+                'shortName': 'M$id',
+                'active': true,
+              },
+          ],
+        }),
+      ),
+      schedulePath: _authed(
+        (id, r) => jsonResponse({
+          'view': r.url.queryParameters['view'],
+          'rows': [
+            {
+              'checkOutAt': '2026-12-23T07:00:00Z',
+              'roomCode': '30$id',
+              'facilityId': 1,
+              'urgent': false,
+              'guestName': guestOf(id),
+            },
+          ],
+          'roomCount': 1,
+          'text': 'văn bản mẫu',
+        }),
+      ),
+    });
+    _refreshToken = storedToken;
+    dependencies = AppDependencies(
+      apiBaseUrl: Uri.parse('https://api.example.test'),
+      tokenStore: server.store,
+      httpClient: MockClient((request) async {
+        if (offline) throw http.ClientException('mất mạng');
+        server.requests.add(request);
+        final handler = server.routes[request.url.path];
+        return handler == null
+            ? errorResponse(404, 'NOT_FOUND')
+            : await handler(request);
+      }),
+    );
+    session.addListener(() => statuses.add(session.status));
+    addTearDown(dependencies.dispose);
+    addTearDown(server.session.dispose);
+  }
+
+  static String userName(int id) => 'nhanvien.$id';
+  static String guestOf(int id) => 'Khách Mẫu của $id';
+
+  /// Refresh token hợp lệ của người 1 để dựng ca "đã đăng nhập từ trước".
+  static const stored = 'refresh-10';
+
+  final FakeServer server;
+  late final AppDependencies dependencies;
+  final List<SessionStatus> statuses = [];
+
+  bool offline = false;
+  bool mustChange;
+
+  /// False: máy chủ đã huỷ mọi phiên, cả access lẫn refresh token.
+  bool sessionsAlive = true;
+
+  int _issued = 0;
+  String? _accessToken;
+  String? _refreshToken;
+
+  SessionController get session => dependencies.session;
+
+  http.Response _issue(int id) {
+    final n = id * 10 + ++_issued;
+    sessionsAlive = true;
+    _accessToken = 'access-$n';
+    _refreshToken = 'refresh-$n';
+    return jsonResponse(tokensJson(n, mustChange: mustChange));
+  }
+
+  Handler _authed(
+    FutureOr<http.Response> Function(int userId, http.Request request) handler,
+  ) => (request) {
+    final token = bearerOf(request);
+    return sessionsAlive && token != null && token == _accessToken
+        ? handler(int.parse(token.split('-')[1][0]), request)
+        : errorResponse(401, 'UNAUTHENTICATED', 'Chưa đăng nhập');
+  };
+
+  /// Tham số của lần gọi lịch out gần nhất.
+  Map<String, String> get lastQuery =>
+      server.to(schedulePath).last.url.queryParameters;
+
+  Future<void> open(WidgetTester tester) =>
+      tester.pumpWidget(NgonHomeApp(dependencies: dependencies));
+
+  Future<void> logIn(WidgetTester tester, {int id = 1}) async {
+    await tester.enterText(find.byType(TextField).first, userName(id));
+    await tester.enterText(find.byType(TextField).last, 'mat-khau-mau');
+    await tester.tap(loginButton);
+    await tester.pumpAndSettle();
+  }
+}
+
+final loginButton = find.widgetWithText(FilledButton, 'Đăng nhập');
+final scheduleTitle = find.widgetWithText(AppBar, 'Lịch out');
+final spinner = find.byType(CircularProgressIndicator);

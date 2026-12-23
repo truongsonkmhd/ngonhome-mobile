@@ -1,0 +1,46 @@
+import 'package:http/http.dart' as http;
+
+import '../core/api/api_client.dart';
+import '../core/session/session_controller.dart';
+import '../core/session/token_store.dart';
+import '../features/auth/data/auth_repository.dart';
+import '../features/checkout_schedule/data/checkout_schedule_repository.dart';
+import '../features/checkout_schedule/ui/checkout_schedule_filter.dart';
+
+/// Các đối tượng dùng chung, tạo một lần lúc mở app. Test truyền
+/// [httpClient] và [tokenStore] giả.
+class AppDependencies {
+  AppDependencies({
+    required Uri apiBaseUrl,
+    http.Client? httpClient,
+    TokenStore tokenStore = const SecureTokenStore(),
+  }) : _http = httpClient ?? http.Client() {
+    final api = ApiClient(baseUrl: apiBaseUrl, httpClient: _http);
+    session = SessionController(
+      auth: HttpAuthRepository(api),
+      tokenStore: tokenStore,
+    );
+    api.attachSession(session);
+    checkoutSchedules = HttpCheckoutScheduleRepository(api);
+    session.addListener(_onSessionChanged);
+  }
+
+  final http.Client _http;
+  late final SessionController session;
+  late final CheckoutScheduleRepository checkoutSchedules;
+  final checkoutFilterMemory = CheckoutScheduleFilterMemory();
+
+  /// Tự đăng xuất thì quên bộ lọc. Hết phiên thì giữ, để cùng người đó đăng
+  /// nhập lại về đúng chỗ đang xem.
+  void _onSessionChanged() {
+    if (session.status == SessionStatus.signedOut &&
+        session.endReason == SessionEndReason.loggedOut) {
+      checkoutFilterMemory.clear();
+    }
+  }
+
+  void dispose() {
+    session.dispose();
+    _http.close();
+  }
+}

@@ -1,18 +1,22 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import 'app/app.dart';
+import 'app/dependencies.dart';
+import 'core/api/api_config.dart';
 
 void main() {
-  runApp(const NgonHomeApp());
+  runApp(buildApp(const String.fromEnvironment('API_BASE_URL')));
 }
 
-/// Khung app rỗng. Router, theme và luồng đăng nhập thêm ở F001.
-class NgonHomeApp extends StatelessWidget {
-  const NgonHomeApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      title: 'NGON HOME',
-      home: Scaffold(body: Center(child: Text('NGON HOME'))),
-    );
+/// Địa chỉ máy chủ truyền lúc build bằng `--dart-define=API_BASE_URL=...`.
+/// Bản profile cũng theo luật của bản phát hành.
+Widget buildApp(String apiBaseUrl, {bool isRelease = !kDebugMode}) {
+  final Uri uri;
+  try {
+    uri = parseApiBaseUrl(apiBaseUrl, isRelease: isRelease);
+  } on ApiConfigException catch (e) {
+    return ConfigErrorApp(message: e.message);
   }
+  return NgonHomeApp(dependencies: AppDependencies(apiBaseUrl: uri));
 }

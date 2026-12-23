@@ -1,0 +1,39 @@
+# Chuyển web NGON HOME sang app Flutter
+
+| Mục | Giá trị |
+|---|---|
+| Web (chỉ đọc) | `../tam_sang_automation/web` |
+| Backend (chỉ đọc) | `../tam_sang_automation/api`, hợp đồng `../tam_sang_automation/docs/api/openapi.yaml` |
+| App | gốc kho này |
+| Nền tảng | Android, iOS |
+| Flutter | 3.47.9 (Dart 3.13.7) |
+| Baseline | khung rỗng, commit `7997c6e`; format, analyze, test đạt ngày 23/12/2026 |
+
+## Danh mục
+
+| ID | Luồng | Người dùng | Nguồn web | Trạng thái | Bằng chứng | Bước kế tiếp |
+|---|---|---|---|---|---|---|
+| [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | planned | Chưa có | `/flutter-migrate build F001` |
+| F002 | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
+| F003 | Tìm phòng trống theo ngày giờ | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
+
+Chưa đưa lên sớm: lưới lịch phòng (rộng, cử chỉ phức tạp); đặt phòng, thu tiền, ảnh bill (rủi ro tiền); quản trị; xuất báo cáo.
+
+## Quyết định kiến trúc
+
+| # | Quyết định | Lý do |
+|---|---|---|
+| K1 | Phiên dùng nhóm `/api/auth/app/*`, refresh token trong thân | Web giữ refresh token trong cookie HttpOnly, app không có. Chủ đồng ý 23/12/2026 |
+| K2 | Refresh token trong kho bảo mật của máy; access token chỉ trong bộ nhớ | Mất máy hoặc sao lưu không lộ phiên |
+| K3 | Chia theo tính năng: `lib/core`, `lib/features/<tên>/{data,ui}` | Mỗi luồng một thư mục, ít đụng nhau |
+| K4 | Trạng thái dùng `ChangeNotifier` có sẵn của Flutter | Đủ cho F001; chưa cần thêm thư viện |
+| K5 | Mọi giờ hiển thị theo giờ Việt Nam (+07:00), không theo múi giờ của máy | Máy chủ và web làm vậy |
+| K6 | Model coi trường tuỳ chọn là "có thể thiếu hẳn", không chỉ `null` | Máy chủ bỏ hẳn trường khi rỗng (`NON_NULL`) dù hợp đồng ghi nullable |
+| K7 | Không lưu dữ liệu nghiệp vụ trên máy | Có tên khách, tiền; web cũng không lưu |
+
+## Giới hạn hiện tại
+
+- `/api/auth/app/*` nằm ở PR 11 của kho `tam_sang_automation`. Khi PR chưa gộp và chưa lên máy chủ, app chỉ đăng nhập được với API giả lập trong kiểm thử.
+- Máy NGON HOME chưa có Android SDK nên chưa build, chưa chạy được trên thiết bị; bản iOS cần máy Mac.
+- Android SDK và Gradle có thể cũng bị Smart App Control chặn; chưa thử.
+- Backend mới có Web Push, chưa có kênh đẩy cho app. Cần xử lý trước luồng Thông báo.

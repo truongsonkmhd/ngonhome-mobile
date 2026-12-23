@@ -4,7 +4,20 @@ App Flutter (Android, iOS) của NGON HOME, chuyển dần từng luồng từ w
 
 ## Trạng thái
 
-Chưa có mã Flutter. Kho mới có bộ điều phối chuyển web sang Flutter cho Claude Code.
+Mới có khung app rỗng (Android, iOS). Luồng đầu tiên dự kiến là F001: Đăng nhập và Lịch out.
+
+## Chạy app
+
+Dùng Flutter **3.47.9** (Dart 3.13.7). Bản 3.50.4 bị Smart App Control của Windows 11 chặn `dart.exe` trên máy NGON HOME ngày 23/12/2026.
+
+```
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+```
+
+Mã ứng dụng `vn.ngonhome.ngonhome_mobile` là mã tạm cho lúc phát triển, cần chốt trước khi phát hành.
 
 ## Bộ điều phối
 

@@ -1,0 +1,20 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+# Bí mật, khoá ký
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+# Claude cục bộ
+.claude/settings.local.json

@@ -115,6 +115,23 @@ void main() {
     }
   });
 
+  test('C36: phòng trả tối qua chưa dọn vẫn Bẩn sau 0 giờ', () async {
+    // Tới giờ trả, máy chủ tự ghi DIRTY; lịch out hôm nay không còn dòng đó
+    now = at(23, 50);
+    repo.onRooms = (_) => [room('301', dirty: true, changedAt: at(22, 1))];
+    schedules.onGet = (query) => schedule([
+      if (query.date == DateTime.utc(2026, 12, 23))
+        row('301', checkOutAt: at(22)),
+    ]);
+    final c = await loaded();
+    expect(only(c).reason, 'Đã tới giờ out 22:00, chờ dọn');
+    now = at(24, 1);
+    await c.refresh();
+    expect(schedules.queries.last.date, DateTime.utc(2026, 12, 24));
+    expect(only(c).state, RoomState.dirty);
+    expect(only(c).reason, 'Chờ dọn');
+  });
+
   test('C4: còn 3, 7, 15, 20, 21 phút', () async {
     repo.onRooms = (_) => [room('301', occupied: true)];
     for (final (left, reason) in [

@@ -14,7 +14,7 @@
 | ID | Luồng | Người dùng | Nguồn web | Trạng thái | Bằng chứng | Bước kế tiếp |
 |---|---|---|---|---|---|---|
 | [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | implemented | 219 test tự động đạt với máy chủ giả; bản debug Android build được; chưa chạy trên thiết bị | `/flutter-migrate verify F001` khi có thiết bị và backend có PR 11 |
-| [F002](F002.md) | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | implemented (F002a) | 386 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | `/flutter-migrate verify F002` khi có thiết bị; sau đó `plan F002b` |
+| [F002](F002.md) | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | implemented (F002a) | 387 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | `/flutter-migrate verify F002` khi có thiết bị; sau đó `plan F002b` |
 | F003 | Tìm phòng trống theo ngày giờ | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
 
 Chưa đưa lên sớm: lưới lịch phòng (rộng, cử chỉ phức tạp); đặt phòng, thu tiền, ảnh bill (rủi ro tiền); quản trị; xuất báo cáo.

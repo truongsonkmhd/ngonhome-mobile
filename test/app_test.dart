@@ -315,6 +315,21 @@ void main() {
     expect(scheduleTitle, findsOneWidget);
   });
 
+  testWidgets('Máy chủ cứ lỗi khi tải tài khoản: Đăng xuất được, xoá token', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.open(tester);
+    await tester.pumpAndSettle();
+    app.server.routes[FakeServer.me] = (_) => errorResponse(503, 'UNAVAILABLE');
+    await app.logIn(tester);
+    expect(app.server.store.token, isNotNull);
+    await tester.tap(find.text('Đăng xuất'));
+    await tester.pumpAndSettle();
+    expect(loginButton, findsOneWidget);
+    expect(app.server.store.token, isNull);
+  });
+
   group('Liên kết ngoài:', () {
     for (final link in ['/lich-out', '/duong-la']) {
       testWidgets('mở app bằng $link khi chưa đăng nhập', (tester) async {

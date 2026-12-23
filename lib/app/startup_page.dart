@@ -5,17 +5,31 @@ import '../core/session/session_controller.dart';
 import '../features/auth/ui/auth_widgets.dart';
 import 'theme.dart';
 
-/// Màn chờ lúc mở app; mở không được thì hiện câu lỗi và "Thử lại".
-class StartupPage extends StatelessWidget {
+/// Màn chờ lúc mở app; mở không được thì hiện câu lỗi, "Thử lại", và lối đăng
+/// xuất để không kẹt ở đây khi máy chủ cứ báo lỗi cho tài khoản này.
+class StartupPage extends StatefulWidget {
   const StartupPage({super.key, required this.session});
 
   final SessionController session;
 
   @override
+  State<StartupPage> createState() => _StartupPageState();
+}
+
+class _StartupPageState extends State<StartupPage> {
+  bool _loggingOut = false;
+
+  Future<void> _logout() async {
+    setState(() => _loggingOut = true);
+    await widget.session.logout();
+    if (mounted) setState(() => _loggingOut = false);
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: session,
+    listenable: widget.session,
     builder: (context, _) {
-      final error = session.startError;
+      final error = widget.session.startError;
       return _BrandScaffold(
         children: error == null
             ? const [
@@ -28,8 +42,13 @@ class StartupPage extends StatelessWidget {
             : [
                 FormMessage.error(error),
                 FilledButton(
-                  onPressed: session.start,
+                  onPressed: _loggingOut ? null : widget.session.start,
                   child: const Text('Thử lại'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _loggingOut ? null : _logout,
+                  child: Text(_loggingOut ? 'Đang đăng xuất…' : 'Đăng xuất'),
                 ),
               ],
       );

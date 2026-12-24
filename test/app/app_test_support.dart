@@ -14,6 +14,7 @@ const schedulePath = '/api/checkout-schedule';
 const facilitiesPath = '/api/facilities';
 const roomsPath = '/api/housekeeping/rooms';
 const cleaningTasksPath = '/api/cleaning-tasks';
+const availabilityPath = '/api/availability';
 
 /// Báo sạch, báo bẩn phòng 301. Máy chủ giả nhận lệnh nhưng không đổi phòng.
 const statusPath = '/api/rooms/301/housekeeping-status';
@@ -77,6 +78,24 @@ class TestApp {
           'roomId': 301,
           'status': bodyOf(r)['status'],
           'changed': true,
+        }),
+      ),
+      availabilityPath: _authed(
+        (id, r) => jsonResponse({
+          'checkInAt': r.url.queryParameters['checkInAt'],
+          'checkOutAt': r.url.queryParameters['checkOutAt'],
+          'rooms': [
+            {
+              'roomId': 500 + id,
+              'roomCode': '50$id',
+              'facilityId': 1,
+              'facilityName': 'Cơ sở Mẫu 1',
+              'roomTypeName': 'Loại Mẫu',
+              'standardCapacity': 2,
+              'housekeepingStatus': 'CLEAN',
+              if (permissions.contains('money.view')) 'quotedPrice': 550000,
+            },
+          ],
         }),
       ),
       facilitiesPath: _authed(
@@ -187,6 +206,7 @@ class TestApp {
 final loginButton = find.widgetWithText(FilledButton, 'Đăng nhập');
 final scheduleTitle = find.widgetWithText(AppBar, 'Lịch out');
 final roomsTitle = find.widgetWithText(AppBar, 'Dọn phòng');
+final searchTitle = find.widgetWithText(AppBar, 'Tìm phòng');
 final tabBar = find.byType(NavigationBar);
 
 /// Nhãn thẻ trên thanh dưới.

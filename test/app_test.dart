@@ -581,6 +581,130 @@ void main() {
     expect(app.server.to(roomsPath), isEmpty);
   });
 
+  group('F003: thẻ Tìm phòng,', () {
+    /// Nhập giờ gợi ý sẵn rồi tìm.
+    Future<void> searchDefault(WidgetTester tester) async {
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.text('Chọn ngày và giờ').first);
+        await tester.pumpAndSettle();
+        for (var step = 0; step < 2; step++) {
+          await tester.tap(find.text('OK'));
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.tap(find.text('Tìm phòng trống'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('G11, G15: chỉ gửi GET, đổi thẻ về vẫn còn điều kiện', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {..._receptionist, 'money.view'});
+      await _tapTab(tester, 'Tìm phòng');
+      expect(searchTitle, findsOneWidget);
+      expect(app.server.to(availabilityPath), isEmpty);
+      final before = app.server.requests.length;
+      await searchDefault(tester);
+      expect(find.text('Phòng 501'), findsOneWidget);
+      expect(find.text('550.000 đ'), findsOneWidget);
+
+      await _tapTab(tester, 'Lịch out');
+      expect(find.text('Phòng 501'), findsNothing);
+      await _tapTab(tester, 'Tìm phòng');
+      expect(find.text('Phòng 501'), findsOneWidget);
+      final searches = app.server.to(availabilityPath);
+      expect(searches, hasLength(2));
+      expect(searches.last.url, searches.first.url);
+      expect(app.server.requests.skip(before).map((r) => r.method).toSet(), {
+        'GET',
+      });
+    });
+
+    testWidgets('G7: Back ở kết quả về phần nhập, ở phần nhập thì thoát', (
+      tester,
+    ) async {
+      await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Tìm phòng');
+      await searchDefault(tester);
+      final exits = _recordExits(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(exits, isEmpty);
+      expect(find.text('Phòng 501'), findsNothing);
+      expect(find.text('Thời lượng: 22 giờ'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(exits, hasLength(1));
+    });
+
+    testWidgets('G10: quản lý nhóm dọn không có thẻ, liên kết bị đưa về', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {
+        ..._cleaner,
+        'booking.view',
+        'housekeeping.view_all_tasks',
+      });
+      expect(tabLabel('Tìm phòng'), findsNothing);
+      await _sendLink(tester, '/tim-phong');
+      await tester.pumpAndSettle();
+      expect(roomsTitle, findsOneWidget);
+      expect(app.server.to(availabilityPath), isEmpty);
+    });
+
+    testWidgets('G11: hết phiên thì mất kết quả, cùng người vào lại còn điều '
+        'kiện, người khác thì không', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Tìm phòng');
+      await searchDefault(tester);
+      app.sessionsAlive = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.text('Phòng 501'), findsNothing);
+      await tester.pumpAndSettle();
+
+      await app.logIn(tester);
+      await _tapTab(tester, 'Tìm phòng');
+      expect(find.text('Phòng 501'), findsOneWidget);
+
+      app.sessionsAlive = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _pumpUntilSignedOut(tester, app);
+      await tester.pumpAndSettle();
+      await app.logIn(tester, id: 2);
+      await _tapTab(tester, 'Tìm phòng');
+      expect(find.text('Chọn ngày và giờ'), findsNWidgets(2));
+    });
+
+    testWidgets('G11: tự đăng xuất thì quên điều kiện', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Tìm phòng');
+      await searchDefault(tester);
+      await _tapLogout(tester);
+      await tester.pumpAndSettle();
+      await app.logIn(tester);
+      await _tapTab(tester, 'Tìm phòng');
+      expect(find.text('Chọn ngày và giờ'), findsNWidgets(2));
+    });
+
+    testWidgets('G11: hết phiên khi đang mở bảng chọn thì bảng mất theo', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Tìm phòng');
+      await tester.tap(find.text('Chọn ngày và giờ').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      unawaited(app.session.logout());
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.byType(DatePickerDialog), findsNothing);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+  });
+
   group('C32: hộp xác nhận', () {
     testWidgets('đang mở: không chạm được thanh dưới, Back chỉ đóng hộp', (
       tester,
@@ -772,10 +896,10 @@ void main() {
       expect(size.height, greaterThanOrEqualTo(48));
     });
 
-    testWidgets('C34: thanh dưới trong app ở cả hai thẻ', (tester) async {
+    testWidgets('C34: thanh dưới trong app ở mọi thẻ', (tester) async {
       useSmallScreenLargeText(tester);
       await _openAs(tester, _receptionist);
-      for (final label in ['Lịch out', 'Dọn phòng']) {
+      for (final label in ['Lịch out', 'Dọn phòng', 'Tìm phòng']) {
         await _tapTab(tester, label);
         expect(find.widgetWithText(AppBar, label), findsOneWidget);
         expectNoClippedText(tester);

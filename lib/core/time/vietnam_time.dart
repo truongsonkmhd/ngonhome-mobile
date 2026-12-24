@@ -10,10 +10,22 @@ String _two(int value) => value.toString().padLeft(2, '0');
 String _four(int value) => value.toString().padLeft(4, '0');
 
 /// Hôm nay theo giờ Việt Nam.
-DateTime vietnamToday([DateTime? now]) {
-  final local = _inVietnam(now ?? DateTime.now());
+DateTime vietnamToday([DateTime? now]) => vietnamDateOf(now ?? DateTime.now());
+
+/// Ngày Việt Nam của một thời điểm.
+DateTime vietnamDateOf(DateTime instant) {
+  final local = _inVietnam(instant);
   return DateTime.utc(local.year, local.month, local.day);
 }
+
+/// Thời điểm ứng với giờ Việt Nam [hour]:[minute] của ngày [date].
+DateTime vietnamInstant(DateTime date, int hour, int minute) => DateTime.utc(
+  date.year,
+  date.month,
+  date.day,
+  hour,
+  minute,
+).subtract(_vietnamOffset);
 
 /// `yyyy-MM-dd`, dạng gửi lên API.
 String isoDate(DateTime date) =>

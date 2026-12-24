@@ -6,6 +6,7 @@ import '../features/auth/ui/change_password_page.dart';
 import '../features/auth/ui/login_page.dart';
 import '../features/checkout_schedule/ui/checkout_schedule_page.dart';
 import '../features/housekeeping/ui/housekeeping_page.dart';
+import '../features/room_search/ui/room_search_page.dart';
 import 'app_tabs.dart';
 import 'dependencies.dart';
 import 'startup_page.dart';
@@ -16,10 +17,12 @@ abstract final class AppRoutes {
   static const changePassword = '/doi-mat-khau';
   static const housekeeping = '/don-phong';
   static const checkoutSchedule = '/lich-out';
+  static const roomSearch = '/tim-phong';
 
   static String ofTab(AppTab tab) => switch (tab) {
     AppTab.housekeeping => housekeeping,
     AppTab.checkoutSchedule => checkoutSchedule,
+    AppTab.roomSearch => roomSearch,
   };
 }
 
@@ -153,6 +156,14 @@ class _TabRoute extends StatelessWidget {
             session: session,
             repository: dependencies.checkoutSchedules,
             memory: dependencies.checkoutFilterMemory,
+            bottomBar: bottomBar,
+          ),
+          AppTab.roomSearch => RoomSearchPage(
+            key: key,
+            session: session,
+            repository: dependencies.roomSearch,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.roomSearchMemory,
             bottomBar: bottomBar,
           ),
         };

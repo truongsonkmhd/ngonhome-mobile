@@ -1,9 +1,10 @@
 // Máy chủ giả của QA, viết theo docs/api/openapi.yaml, AppAuthController,
 // AuthService, RefreshTokenService, PasswordChangeRequiredFilter,
 // CheckoutScheduleService, HousekeepingService, CleaningTaskService,
-// ServiceItemService và IdempotencyService. Không dùng lại đồ giả của các test
-// khác. Không dựng: phạm vi cơ sở của người dùng, đơn chưa xếp phòng, báo xong
-// từng việc dọn.
+// ServiceItemService, IdempotencyService, và phần tìm phòng trống của
+// BookingQueryService, PricingService. Không dùng lại đồ giả của các test khác.
+// Không dựng: phạm vi cơ sở của người dùng, đơn chưa xếp phòng, báo xong từng
+// việc dọn, bảng giá thật (giá là số đặt sẵn ở phòng).
 import 'dart:async';
 import 'dart:convert';
 
@@ -78,7 +79,14 @@ class QaRoom {
     this.foodNote,
     this.foodReportedAt,
     this.foodReportedBy,
+    this.price,
+    this.capacity = 2,
+    this.typeActive = true,
+    this.parentId,
   });
+
+  /// Phụ thu cho mỗi khách vượt [capacity], để giá đổi theo số khách.
+  static const extraGuestPrice = 111000;
 
   final int id;
   final String code;
@@ -95,6 +103,24 @@ class QaRoom {
   String? foodNote;
   DateTime? foodReportedAt;
   String? foodReportedBy;
+
+  /// Giá của lượt ở cho [capacity] khách; null là máy chủ không tự tính được.
+  int? price;
+  final int capacity;
+  final bool typeActive;
+
+  /// Khác null thì đây là giường, còn phòng [parentId] chỉ là chỗ chứa giường.
+  final int? parentId;
+}
+
+/// Một dòng room_lock.
+class QaLock {
+  QaLock(this.roomId, this.startsAt, this.endsAt, {this.deleted = false});
+
+  final int roomId;
+  final DateTime startsAt;
+  final DateTime endsAt;
+  bool deleted;
 }
 
 /// Một dòng booking_order. Lịch out và việc dọn theo đơn đều suy ra từ đây.
@@ -309,6 +335,11 @@ class QaServer extends http.BaseClient {
   /// Máy chủ lỡ trả thừa dữ liệu khách ở bản SHORT: app vẫn không được hiện.
   bool leakInShort = false;
 
+  /// Máy chủ lỡ trả giá phòng cho người thiếu money.view.
+  bool leakPrice = false;
+
+  List<QaLock> locks = [];
+
   /// Khoá tạm đăng nhập (429).
   int? loginRetryAfter;
 
@@ -422,6 +453,7 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get logins => to('/api/auth/app/login');
   Iterable<QaCall> get roomLists => to('/api/housekeeping/rooms');
   Iterable<QaCall> get taskLists => to('/api/cleaning-tasks');
+  Iterable<QaCall> get searches => to('/api/availability');
   Iterable<QaCall> get puts => calls.where((c) => c.method == 'PUT');
 
   /// Mọi lệnh ghi nghiệp vụ, không tính đăng nhập và làm mới.
@@ -643,6 +675,8 @@ class QaServer extends http.BaseClient {
         return _rooms(user, call);
       case 'GET /api/cleaning-tasks':
         return _taskList(user, call);
+      case 'GET /api/availability':
+        return _availability(user, call);
       case 'GET /api/service-items':
         return _Reply(200, {'items': serviceItems});
     }
@@ -868,6 +902,117 @@ class QaServer extends http.BaseClient {
             },
       ],
     });
+  }
+
+  // ----------------------------------------------------------- Tìm phòng
+
+  /// Đệm dọn mặc định, cả ở đơn đã có lẫn ở khoảng đang tìm.
+  static const buffer = Duration(minutes: 30);
+
+  /// Quyền kiểm trước tham số, như RequirePreAuthorizeInterceptor.
+  _Reply _availability(QaUser user, QaCall call) {
+    if (!user.permissions.contains(permBooking)) return _forbidden;
+    final facility = call.query['facilityId'] ?? '';
+    final guestText = call.query['guestCount'] ?? '';
+    final facilityId = int.tryParse(facility);
+    final guestCount = int.tryParse(guestText);
+    if ((facility.isNotEmpty && facilityId == null) ||
+        (guestText.isNotEmpty && guestCount == null)) {
+      return _badRequest;
+    }
+    _Reply bad(String message) => _error(400, 'VALIDATION_FAILED', message);
+    final times = <DateTime?>[];
+    for (final field in const ['checkInAt', 'checkOutAt']) {
+      final raw = (call.query[field] ?? '').trim();
+      final time = _parseTime(raw);
+      if (raw.isNotEmpty && time == null) {
+        return bad(
+          '$field không đúng định dạng thời điểm, '
+          'ví dụ 2027-03-05T14:00:00+07:00.',
+        );
+      }
+      times.add(time);
+    }
+    final [from, to] = times;
+    if (from == null || to == null) {
+      return bad(
+        'Nhập giờ nhận và giờ trả (có múi giờ, '
+        'ví dụ 2027-03-05T14:00:00+07:00).',
+      );
+    }
+    if (!to.isAfter(from)) return bad('Giờ trả phải sau giờ nhận.');
+    if (to.difference(from).inDays > 31) {
+      return bad('Khoảng thời gian tối đa 31 ngày.');
+    }
+    final guests = guestCount ?? 2;
+    if (guests < 1 || guests > 50) return bad('Số người từ 1 đến 50.');
+
+    // Hai khoảng nửa mở [đầu, cuối) có chồng nhau không
+    bool overlaps(DateTime start, DateTime end) =>
+        start.isBefore(to.add(buffer)) && from.isBefore(end);
+    bool free(QaRoom r) =>
+        r.typeActive &&
+        !r.salesSuspended &&
+        !rooms.any((bed) => bed.parentId == r.id) &&
+        !bookings.any(
+          (b) =>
+              b.roomId == r.id &&
+              !b._closed &&
+              overlaps(b.checkIn, b.checkOut.add(buffer)),
+        ) &&
+        !locks.any(
+          (l) =>
+              l.roomId == r.id && !l.deleted && overlaps(l.startsAt, l.endsAt),
+        );
+    final money = leakPrice || user.permissions.contains(permMoney);
+    int? quote(QaRoom r) {
+      final price = r.price;
+      if (!money || price == null) return null;
+      final extra = guests > r.capacity ? guests - r.capacity : 0;
+      return price + extra * QaRoom.extraGuestPrice;
+    }
+
+    final places =
+        [
+          for (final f in facilities)
+            if (f['active'] == true &&
+                (facilityId == null || f['id'] == facilityId))
+              f,
+        ]..sort((a, b) {
+          final by = (a['sortOrder']! as int).compareTo(b['sortOrder']! as int);
+          return by != 0 ? by : (a['id']! as int).compareTo(b['id']! as int);
+        });
+    return _Reply(200, {
+      'checkInAt': qaInstant(from),
+      'checkOutAt': qaInstant(to),
+      'rooms': [
+        for (final f in places)
+          for (final r in rooms)
+            if (r.facilityId == f['id'] && free(r))
+              <String, Object?>{
+                'roomId': r.id,
+                'roomCode': r.code,
+                'facilityId': r.facilityId,
+                'facilityName': f['name'],
+                'roomTypeName': 'Loại mẫu',
+                'standardCapacity': r.capacity,
+                'housekeepingStatus': r.status,
+                // Không có NON_NULL: thiếu giá thì vẫn có trường, bằng null
+                'quotedPrice': quote(r),
+              },
+      ],
+    });
+  }
+
+  /// PricingService.parseTime; không có múi giờ thì hiểu là giờ Việt Nam.
+  static DateTime? _parseTime(String raw) {
+    final match = RegExp(
+      r'^(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?)'
+      r'(Z|[+ ]\d\d(?::?\d\d)?|-\d\d:\d\d)?$',
+    ).firstMatch(raw);
+    if (match == null) return null;
+    final zone = (match[2] ?? '+07:00').replaceFirst(' ', '+');
+    return DateTime.tryParse('${match[1]}$zone')?.toUtc();
   }
 
   _Reply _invalid(String message) => _error(422, 'INVALID', message);

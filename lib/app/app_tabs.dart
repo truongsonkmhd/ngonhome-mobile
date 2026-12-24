@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
@@ -13,7 +15,8 @@ enum AppTab {
     'Lịch out',
     Icons.event_available_outlined,
     Icons.event_available,
-  );
+  ),
+  roomSearch('Tìm phòng', Icons.search_outlined, Icons.search);
 
   const AppTab(this.label, this.icon, this.selectedIcon);
 
@@ -29,21 +32,27 @@ List<AppTab> tabsFor(Set<String> permissions) => [
     AppTab.housekeeping,
   if (permissions.contains('checkout_schedule.view_short'))
     AppTab.checkoutSchedule,
+  // Tạm ẩn với quản lý nhóm dọn, chờ chủ chốt: docs/flutter-migration/F003.md
+  if (permissions.contains('booking.view') && !_isCleaningLead(permissions))
+    AppTab.roomSearch,
 ];
+
+/// Quản lý nhóm dọn: xem việc của mọi người nhưng không tạo đơn.
+bool _isCleaningLead(Set<String> permissions) =>
+    permissions.contains('housekeeping.view_all_tasks') &&
+    !permissions.contains('booking.create');
 
 /// Màn mở đầu. Không có thẻ nào thì là Lịch out, màn đó tự báo chưa được xem.
 AppTab homeTabFor(Set<String> permissions) {
   final tabs = tabsFor(permissions);
   if (tabs.isEmpty) return AppTab.checkoutSchedule;
-  if (tabs.length == 1) return tabs.single;
+  if (!tabs.contains(AppTab.checkoutSchedule)) return tabs.first;
+  if (!tabs.contains(AppTab.housekeeping)) return AppTab.checkoutSchedule;
   // Như web: người chuyên dọn không xem đơn, hoặc quản lý nhóm dọn
   final cleaner =
       !permissions.contains('booking.view') &&
       permissions.contains('housekeeping.mark_clean');
-  final cleaningLead =
-      permissions.contains('housekeeping.view_all_tasks') &&
-      !permissions.contains('booking.create');
-  return cleaner || cleaningLead
+  return cleaner || _isCleaningLead(permissions)
       ? AppTab.housekeeping
       : AppTab.checkoutSchedule;
 }
@@ -72,7 +81,32 @@ class AppTabBar extends StatelessWidget {
     final label = Theme.of(context).textTheme.labelMedium!;
     final size = label.fontSize!;
     final scaled = MediaQuery.textScalerOf(context).scale(size);
-    final extra = scaled > size ? (scaled - size) * (label.height ?? 1.4) : 0.0;
+    final labelWidth =
+        (MediaQuery.sizeOf(context).width -
+            MediaQuery.paddingOf(context).horizontal) /
+        tabs.length;
+    // Màn hẹp, chữ to thì nhãn xuống dòng, nên phải đo thật
+    double labelHeight(String text, double fontSize) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: label.copyWith(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: labelWidth);
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    final extra = [
+      0.0,
+      for (final tab in tabs)
+        labelHeight(tab.label, scaled) - (label.height ?? 1.4) * size,
+    ].reduce(math.max);
     final style = scaled > size * maxLabelScale
         ? label.copyWith(fontSize: scaled / maxLabelScale)
         : label;

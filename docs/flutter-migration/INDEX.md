@@ -16,9 +16,51 @@
 | [F001](F001.md) | Đăng nhập, Lịch out | Nhóm dọn, lễ tân, chủ | `pages/LoginPage.tsx`, `pages/ChangePasswordPage.tsx`, `pages/ops/CheckoutSchedulePage.tsx` | implemented | 219 test tự động đạt với máy chủ giả; bản debug Android build được; chưa chạy trên thiết bị | `/flutter-migrate verify F001` khi có thiết bị và backend có PR 11 |
 | [F002](F002.md) | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | implemented (F002a) | 387 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | `/flutter-migrate verify F002` khi có thiết bị |
 | [F002b](F002b.md) | Đang dọn, đồ ăn khách để lại | Nhóm dọn | `room-board.tsx`, `cleaning-work.tsx`, `cleaning-calendar.ts` | implemented | 522 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Triển khai máy chủ có bản sửa báo sạch trước khi phát hành app; chủ trả lời Q2 đến Q6; `/flutter-migrate verify F002b` khi có thiết bị |
-| F003 | Tìm phòng trống theo ngày giờ | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx` | chưa lập kế hoạch | Chưa có | Sau F001 |
+| [F003](F003.md) | Tìm phòng trống theo ngày giờ, chỉ xem | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx`, `pages/sales/RoomSearchPage.tsx` | implemented | 613 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời S1 đến S4; `/flutter-migrate verify F003` khi có thiết bị |
 
-Chưa đưa lên sớm: lưới lịch phòng (rộng, cử chỉ phức tạp); đặt phòng, thu tiền, ảnh bill (rủi ro tiền); quản trị; xuất báo cáo.
+## Lộ trình đề xuất
+
+Đề xuất của PM ngày 24/12/2026, chủ chưa chốt. Thứ tự: việc chỉ xem trước, lệnh ghi không đụng tiền sau, ghi tiền sau cùng. Mỗi dòng còn phải lập hồ sơ riêng. "Backend thêm: không" nghĩa là API cần dùng đã có ở bản `c3e4ac6`.
+
+**Đợt 1: chỉ xem**
+
+| ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
+|---|---|---|---|---|---|
+| F004 | Báo giá và gợi ý 2 căn từ kết quả tìm phòng | `pages/room-profile/QuoteDialog.tsx`, `SuggestionsPanel.tsx` | Gợi ý: `booking.view`. Câu báo giá: thêm `money.view` | Câu báo giá có tài khoản nhận tiền và mã QR, sai là khách chuyển nhầm: dùng nguyên văn máy chủ trả, app không tự ghép. Ảnh phòng tải kèm token | Không |
+| F005 | Bảng điều khiển, Cảnh báo; thêm mục "Thêm" trên thanh dưới | `pages/ops/DashboardPage.tsx`, `pages/ops/notifications/NotificationsPage.tsx` (thẻ Cảnh báo) | `booking.view`; ô tiền cần `money.view` | Thanh dưới đã có ba thẻ, thêm nữa thì chật. Đổi màn mở đầu của lễ tân, chủ là việc chủ chốt | Không |
+| F006 | Danh sách đơn, chi tiết đơn, đơn quá giờ | `pages/sales/OrdersPage.tsx`, `pages/stay/OverduePage.tsx` | `booking.view`; số điện thoại cần `guest.contact_view`, tiền cần `money.view` | Nhiều dữ liệu khách nhất tới lúc này. Là nền cho mọi lệnh ghi ở đợt 2, 3 | Không |
+| F007 | Lịch phòng một ngày, dạng danh sách theo phòng | `pages/sales/RoomMapPage.tsx` | `booking.view` | Tải nặng khi nhiều phòng; không bê lưới của web lên | Không |
+| F008 | Khách hàng, khách lưu trú | `pages/sales/CustomersPage.tsx`, `GuestsPage.tsx` | API `booking.view`; mục Khách hàng trên web cần `guest.contact_view` | Danh bạ khách trên máy cá nhân của nhân viên | Không |
+| F009 | Báo cáo cho chủ: tổng quan, doanh thu, công suất, công nợ | `pages/reports/*` | `report.view`, phần tiền thêm `money.view` | Bảng rộng, phải chọn vài số chính; không xuất file | Không |
+
+**Đợt 2: ghi, không đụng tiền**
+
+| ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
+|---|---|---|---|---|---|
+| F010 | Thông báo trong app: danh sách, đánh dấu đã đọc | `pages/ops/notifications/NotificationsPage.tsx` | Mọi người đã đăng nhập, máy chủ lọc theo loại | Thấp. Chưa có đẩy thì chỉ thấy khi mở app | Không |
+| F011 | Đẩy thông báo ra màn khoá | Chưa có trên web cho app; web dùng Web Push | Như F010 | Chữ trên màn khoá lộ tên khách, tiền; máy đổi người dùng vẫn nhận của người cũ | **Có**: kênh FCM/APNs, đăng ký và huỷ thiết bị theo phiên, huỷ khi đăng xuất. App cần thêm thư viện, chủ cần tài khoản Firebase và Apple |
+| F012 | Nhận phòng, trả phòng, hoàn tác | `StayController` (`check-in`, `check-out`, `undo-check-out`), màn chi tiết đơn | `stay.check_in`, `stay.check_out`, `stay.undo_check_out` | Trả phòng đổi trạng thái phòng và việc dọn; phải làm rõ luật khi đơn còn tiền. Chống gửi hai lần như F002 | Cần kiểm khi lập hồ sơ |
+| F013 | Khoá, mở khoá phòng | `pages/sales/CalendarPage.tsx` | `booking.create` | Khoá nhầm là mất bán phòng | Không |
+
+**Đợt 3: đặt phòng và tiền, làm sau cùng**
+
+| ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
+|---|---|---|---|---|---|
+| F014 | Tạo đơn, sửa đơn, gia hạn, huỷ | `pages/sales/OrderFormDialog.tsx`, `OrdersPage.tsx` | `booking.create`, `booking.update`, `booking.cancel` | Trùng đơn, chốt sai giá; mất mạng giữa chừng phải gửi lại cùng khoá | Cần kiểm khi lập hồ sơ |
+| F015 | Dịch vụ phát sinh, thu tiền, ảnh bill | `StayController` (`service-lines`), `PaymentController` | `booking_service.manage`, `payment.create` | Cao nhất: thu trùng, bill dùng lại, ảnh bill nằm lại trên máy. Cần quyền camera hoặc thư viện ảnh | Cần kiểm khi lập hồ sơ |
+
+**Không nên lên app**
+
+| Phần | Lý do |
+|---|---|
+| Lịch tổng dạng lưới, Lịch tháng | Rộng, kéo thả; F007 thay phần cần xem nhanh |
+| Người dùng, phân quyền, khoá API | Hiếm dùng, sai là lộ cả hệ thống; làm trên máy tính |
+| Bảng giá, ngày đặc biệt, cơ sở và phòng, nguồn, dịch vụ, phương thức thanh toán, tài khoản nhận tiền | Sửa một lần ảnh hưởng mọi đơn, cần nhìn cả bảng |
+| Hoàn tiền, đảo phiếu thu | Ngoại lệ về tiền, cần đối chiếu nhiều màn |
+| Nhật ký hoạt động, chi phí, báo cáo tháng, xuất file | Tra cứu dài, hợp màn lớn |
+| Các mục web còn "Đang xây" | Web chưa có thì chưa có gì để chuyển |
+
+**Cần xong trước khi phát hành bất kỳ đợt nào**: `/api/auth/app/*` lên máy chủ, khoá ký bản release, chạy trên thiết bị thật.
 
 ## Quyết định kiến trúc
 

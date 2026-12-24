@@ -1,16 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/format/money.dart';
 import '../../../core/time/vietnam_time.dart';
 import '../data/checkout_schedule.dart';
 
 /// Tình trạng tiền: nghìn đồng, bỏ phần lẻ, giống moneyShort của web.
 String moneyShort(int balance) {
   if (balance == 0) return 'đã TT';
-  final k = (balance.abs() ~/ 1000).toString().replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+(?!\d))'),
-    (_) => '.',
-  );
+  final k = groupThousands(balance.abs() ~/ 1000);
   return balance > 0 ? 'còn $k k' : 'phải hoàn $k k';
 }
 

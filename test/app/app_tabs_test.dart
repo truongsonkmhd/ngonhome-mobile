@@ -17,6 +17,7 @@ const _create = 'booking.create';
 
 const _rooms = AppTab.housekeeping;
 const _schedule = AppTab.checkoutSchedule;
+const _search = AppTab.roomSearch;
 
 Future<List<AppTab>> _pumpBar(
   WidgetTester tester, {
@@ -40,7 +41,14 @@ Future<List<AppTab>> _pumpBar(
 void main() {
   for (final (name, permissions, tabs, home) in [
     ('C28: chỉ báo sạch', {_clean}, [_rooms], _rooms),
-    ('C28: chỉ báo bẩn', {_dirty, _view, _create}, [_rooms], _rooms),
+    ('C28: chỉ báo bẩn', {_dirty, _view, _create}, [_rooms, _search], _rooms),
+    ('G10: chỉ xem đơn', {_view}, [_search], _search),
+    (
+      'G10: xem đơn và lịch out',
+      {_short, _view},
+      [_schedule, _search],
+      _schedule,
+    ),
     ('C29: chỉ xem lịch out', {_short, _full}, [_schedule], _schedule),
     ('C29: thêm quyền xem việc', {_short, _lead}, [_schedule], _schedule),
     (
@@ -52,7 +60,7 @@ void main() {
     (
       'C30: lễ tân',
       {_short, _full, _clean, _dirty, _view, _create},
-      [_rooms, _schedule],
+      [_rooms, _schedule, _search],
       _schedule,
     ),
     (
@@ -64,13 +72,13 @@ void main() {
     (
       'C30: chủ có mọi quyền',
       {_short, _full, _clean, _dirty, _view, _create, _lead},
-      [_rooms, _schedule],
+      [_rooms, _schedule, _search],
       _schedule,
     ),
     (
       'C30: xem đơn, không tạo đơn, không quản lý nhóm dọn',
       {_short, _clean, _view},
-      [_rooms, _schedule],
+      [_rooms, _schedule, _search],
       _schedule,
     ),
     (
@@ -104,6 +112,7 @@ void main() {
     for (final (label, selected) in [
       ('Dọn phòng', false),
       ('Lịch out', true),
+      ('Tìm phòng', false),
     ]) {
       final data = find.semantics
           .byLabel(RegExp(label))

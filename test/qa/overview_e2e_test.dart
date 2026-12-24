@@ -173,7 +173,10 @@ Future<void> _go(QaApp app, String label) async {
     await app.tap(_tab(label));
   } else {
     await app.tap(_tab('Thêm'));
-    await app.tap(find.widgetWithText(ListTile, label));
+    final tile = find.widgetWithText(ListTile, label);
+    await app.tester.ensureVisible(tile);
+    await app.settle();
+    await app.tap(tile);
   }
   expect(find.widgetWithText(AppBar, label), findsOneWidget);
 }
@@ -952,12 +955,18 @@ void main() {
         ['Tìm phòng', 'Đặt phòng', 'Tổng quan', 'Thêm'],
         true,
       ),
-      ('Dọn phòng', _housekeeper, roomsBar, ['Dọn phòng', 'Lịch out'], false),
+      (
+        'Dọn phòng',
+        _housekeeper,
+        roomsBar,
+        ['Dọn phòng', 'Lịch out', 'Thông báo'],
+        false,
+      ),
       (
         'Quản lý nhóm dọn',
         _cleaningLead,
         roomsBar,
-        ['Dọn phòng', 'Lịch out', 'Lịch phòng'],
+        ['Dọn phòng', 'Lịch out', 'Lịch phòng', 'Thông báo'],
         false,
       ),
       (

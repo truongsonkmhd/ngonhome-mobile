@@ -25,6 +25,8 @@ const customersPath = '/api/customers';
 String historyPath(int id) => '/api/customers/$id/stays';
 const roomCalendarPath = '/api/room-calendar';
 const overduePath = '/api/orders/overdue';
+const noticesPath = '/api/notifications';
+String noticeReadPath(int id) => '$noticesPath/$id/read';
 String reportPath(String name) => '/api/reports/$name';
 
 /// Chi tiết đơn mẫu trong danh sách của người [id].
@@ -260,6 +262,40 @@ class TestApp {
             'serviceLines': <Object>[],
           }),
         ),
+      noticesPath: _authed(
+        (id, _) => jsonResponse({
+          'items': [
+            for (final (type, title) in [
+              ('BOOKING_CREATED', 'Đơn mẫu của $id'),
+              ('ROOM_DIRTY_GUEST_SOON', 'Phòng mẫu của $id'),
+            ])
+              {
+                'id': type == 'BOOKING_CREATED' ? id : 10 + id,
+                'type': type,
+                'title': title,
+                'facilityId': 1,
+                'orderCode': 900000 + id,
+                'occurredAt': '2026-12-23T02:15:00Z',
+                'read': false,
+                'message': 'Câu mẫu',
+                'detail': <String, Object?>{},
+                'sections': <Object>[],
+              },
+          ],
+          'nextBeforeId': null,
+        }),
+      ),
+      '$noticesPath/summary': _authed(
+        (_, _) => jsonResponse({
+          'total': 2,
+          'unread': {'count': 2, 'capped': false},
+          'action': {'count': 1, 'capped': false},
+        }),
+      ),
+      for (final id in [1, 2, 11, 12])
+        noticeReadPath(id): _authed(
+          (_, _) => jsonResponse({'id': id, 'read': true, 'changed': true}),
+        ),
       facilitiesPath: _authed(
         (_, _) => jsonResponse({
           'items': [
@@ -388,6 +424,7 @@ final guestsTitle = find.widgetWithText(AppBar, 'Khách lưu trú');
 final customersTitle = find.widgetWithText(AppBar, 'Khách hàng');
 final historyTitle = find.widgetWithText(AppBar, 'Lịch sử đặt');
 final calendarTitle = find.widgetWithText(AppBar, 'Lịch phòng');
+final noticesTitle = find.widgetWithText(AppBar, 'Thông báo');
 final moreTitle = find.widgetWithText(AppBar, 'Thêm');
 final tabBar = find.byType(NavigationBar);
 

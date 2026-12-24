@@ -10,6 +10,7 @@ import '../features/guests/ui/guests_page.dart';
 import '../features/housekeeping/ui/housekeeping_page.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/more/more_page.dart';
+import '../features/notifications/ui/notifications_page.dart';
 import '../features/orders/ui/order_detail_page.dart';
 import '../features/orders/ui/orders_page.dart';
 import '../features/orders/ui/overdue_page.dart';
@@ -38,15 +39,20 @@ abstract final class AppRoutes {
   static const guests = '/khach-luu-tru';
   static const customers = '/khach-hang';
   static const reports = '/bao-cao';
+  static const notifications = '/thong-bao';
 
-  /// Màn mở từ ô số ở Tổng quan, để Back về lại Tổng quan.
-  static String fromOverview(AppTab tab) =>
-      '${ofTab(tab)}?$_from=$_fromOverview';
+  /// Màn [tab] mở từ trong màn [origin], để Back về lại màn đó.
+  static String from(AppTab origin, AppTab tab) =>
+      '${ofTab(tab)}?$_from=${ofTab(origin).substring(1)}';
   static const _from = 'tu';
-  static const _fromOverview = 'tong-quan';
 
-  static bool isFromOverview(Uri uri) =>
-      uri.queryParameters[_from] == _fromOverview;
+  /// Các màn mở được màn khác.
+  static const _origins = [AppTab.overview, AppTab.notifications];
+
+  static AppTab? originOf(Uri uri) {
+    final path = '/${uri.queryParameters[_from]}';
+    return _origins.where((tab) => ofTab(tab) == path).firstOrNull;
+  }
 
   static String ofTab(AppTab tab) => switch (tab) {
     AppTab.housekeeping => housekeeping,
@@ -59,6 +65,7 @@ abstract final class AppRoutes {
     AppTab.guests => guests,
     AppTab.customers => customers,
     AppTab.reports => reports,
+    AppTab.notifications => notifications,
     AppTab.alerts => alerts,
     AppTab.more => more,
   };
@@ -143,11 +150,8 @@ GoRouter createAppRouter(AppDependencies dependencies) {
           for (final tab in AppTab.values)
             routeOf(
               AppRoutes.ofTab(tab),
-              (uri) => _TabRoute(
-                dependencies,
-                tab,
-                fromOverview: AppRoutes.isFromOverview(uri),
-              ),
+              (uri) =>
+                  _TabRoute(dependencies, tab, origin: AppRoutes.originOf(uri)),
             ),
         ],
       ),
@@ -175,11 +179,13 @@ class _SignedInShell extends StatelessWidget {
 /// Màn của một thẻ. Mỗi phiên một màn mới, không dùng lại State của người
 /// trước.
 class _TabRoute extends StatelessWidget {
-  const _TabRoute(this.dependencies, this.tab, {required this.fromOverview});
+  const _TabRoute(this.dependencies, this.tab, {required this.origin});
 
   final AppDependencies dependencies;
   final AppTab tab;
-  final bool fromOverview;
+
+  /// Màn đã mở màn này, null khi mở từ thanh dưới hay từ Thêm.
+  final AppTab? origin;
 
   @override
   Widget build(BuildContext context) {
@@ -202,12 +208,27 @@ class _TabRoute extends StatelessWidget {
           code: code,
           now: DateTime.now,
         );
-        final canReturn =
-            fromOverview &&
-            tab != AppTab.overview &&
-            screensFor(permissions).contains(AppTab.overview);
-        final onBack = canReturn
-            ? () => open(AppTab.overview)
+        // Như web: mở đúng danh sách phòng, cùng cơ sở. Danh sách phòng còn
+        // cần quyền xem lịch out
+        final openRooms =
+            screensFor(permissions).contains(AppTab.housekeeping) &&
+                permissions.contains('checkout_schedule.view_short')
+            ? (RoomChip chip, int? facilityId) {
+                final user = session.user;
+                if (user == null) return;
+                dependencies.roomBoardFilterMemory.save(
+                  user.id,
+                  RoomBoardFilter(chip: chip, facilityId: facilityId),
+                );
+                context.go(AppRoutes.from(tab, AppTab.housekeeping));
+              }
+            : null;
+        final origin = this.origin;
+        final onBack =
+            origin != null &&
+                origin != tab &&
+                screensFor(permissions).contains(origin)
+            ? () => open(origin)
             : isTab
             ? null
             : () => open(AppTab.more);
@@ -296,6 +317,19 @@ class _TabRoute extends StatelessWidget {
             onBack: onBack,
             bottomBar: bottomBar,
           ),
+          AppTab.notifications => NotificationsPage(
+            key: key,
+            session: session,
+            repository: dependencies.notifications,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.notificationFilterMemory,
+            onOpenOrder: screensFor(permissions).contains(AppTab.orders)
+                ? openOrder
+                : null,
+            onOpenRooms: openRooms,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
           AppTab.overdue => OverduePage(
             key: key,
             session: session,
@@ -311,26 +345,10 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.overview,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.overviewFacilityMemory,
-            onOpenAlerts: () =>
-                context.go(AppRoutes.fromOverview(AppTab.alerts)),
-            onOpenDirtyRooms:
-                // Danh sách phòng còn cần quyền này
-                screensFor(permissions).contains(AppTab.housekeeping) &&
-                    permissions.contains('checkout_schedule.view_short')
-                ? (facilityId) {
-                    final user = session.user;
-                    if (user == null) return;
-                    // Như web: mở đúng danh sách của ô số, cùng cơ sở
-                    dependencies.roomBoardFilterMemory.save(
-                      user.id,
-                      RoomBoardFilter(
-                        chip: RoomChip.dirty,
-                        facilityId: facilityId,
-                      ),
-                    );
-                    context.go(AppRoutes.fromOverview(AppTab.housekeeping));
-                  }
-                : null,
+            onOpenAlerts: () => context.go(AppRoutes.from(tab, AppTab.alerts)),
+            onOpenDirtyRooms: openRooms == null
+                ? null
+                : (facilityId) => openRooms(RoomChip.dirty, facilityId),
             onBack: onBack,
             bottomBar: bottomBar,
           ),

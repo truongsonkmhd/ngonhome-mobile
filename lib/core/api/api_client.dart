@@ -36,7 +36,8 @@ class ApiClient {
 
   void attachSession(SessionTokens session) => _session = session;
 
-  Future<Object?> get(String path, {Map<String, String>? query}) =>
+  /// Giá trị trong [query] là chữ, hoặc nhiều chữ khi tham số được lặp lại.
+  Future<Object?> get(String path, {Map<String, Object>? query}) =>
       _call('GET', path, query: query, session: _session);
 
   /// Tải ảnh, trả nguyên byte. Nơi hiện ảnh tự xử lý khi byte không giải mã
@@ -52,9 +53,15 @@ class ApiClient {
   Future<Object?> post(
     String path, {
     Object? body,
+    String? idempotencyKey,
     bool authenticated = true,
-  }) =>
-      _call('POST', path, body: body, session: authenticated ? _session : null);
+  }) => _call(
+    'POST',
+    path,
+    body: body,
+    idempotencyKey: idempotencyKey,
+    session: authenticated ? _session : null,
+  );
 
   /// Lệnh ghi. Chỉ tự gửi lại một lần sau 401, giữ nguyên thân và khoá; lỗi
   /// khác thì người gọi quyết định gửi lại bằng đúng [idempotencyKey] này.
@@ -79,7 +86,7 @@ class ApiClient {
   Future<Object?> _call(
     String method,
     String path, {
-    Map<String, String>? query,
+    Map<String, Object>? query,
     Object? body,
     String? idempotencyKey,
     required SessionTokens? session,
@@ -104,7 +111,7 @@ class ApiClient {
   Future<http.Response> _request(
     String method,
     String path, {
-    Map<String, String>? query,
+    Map<String, Object>? query,
     Object? body,
     String? idempotencyKey,
     String accept = 'application/json',
@@ -199,7 +206,7 @@ class ApiClient {
     }
   }
 
-  Uri _uri(String path, Map<String, String>? query) {
+  Uri _uri(String path, Map<String, Object>? query) {
     final base = _baseUrl.path.endsWith('/')
         ? _baseUrl.path.substring(0, _baseUrl.path.length - 1)
         : _baseUrl.path;

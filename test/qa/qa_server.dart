@@ -7,8 +7,10 @@
 // AlertService, và OrderReader, OrderModels.forCaller, StayController,
 // BillFileService, và BookingQueryService.calendar, và CustomerService.search,
 // CustomerStayService, và ReportOverviewService, ReportService,
-// ReportLedgerService. Không dùng lại đồ giả của các test khác.
-// Không dựng: phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
+// ReportLedgerService, và NotificationService, NotificationType,
+// NotificationText. Không dùng lại đồ giả của các test khác.
+// Không dựng: lọc thông báo theo ngày,
+// phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
 // thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
 // Đơn chưa xếp phòng chỉ có ở Tổng quan, Cảnh báo và Lịch phòng.
 import 'dart:async';
@@ -31,6 +33,8 @@ const permGuestName = 'housekeeping.view_guest_name';
 const permContact = 'guest.contact_view';
 const permPay = 'payment.create';
 const permReport = 'report.view';
+const permCreate = 'booking.create';
+const permPrice = 'price.manage';
 
 class QaUser {
   QaUser({
@@ -455,6 +459,119 @@ class QaAlert {
   bool resolved = false;
 }
 
+/// Một dòng notification: dữ liệu gốc, chưa lọc theo quyền. Đơn, phòng, cơ sở
+/// lấy từ [QaServer.bookings] lúc đọc, như máy chủ.
+class QaNotification {
+  const QaNotification(
+    this.id,
+    this.type, {
+    required this.occurredAt,
+    this.facilityId = 1,
+    this.orderCode,
+    this.roomCode,
+    this.actor = 'system',
+    this.guestName,
+    this.guestPhone,
+    this.amount,
+    this.detail = const {},
+  });
+
+  final int id;
+  final String type;
+  final DateTime occurredAt;
+  final int? facilityId;
+  final int? orderCode;
+  final String? roomCode;
+  final String actor;
+  final String? guestName;
+  final String? guestPhone;
+  final int? amount;
+
+  /// Máy chủ trả nguyên, không lọc.
+  final Map<String, String> detail;
+}
+
+/// NotificationType: đủ mọi quyền ở all, một quyền ở any, không quyền nào ở
+/// none.
+typedef _Visibility = ({
+  String label,
+  Set<String> all,
+  Set<String> any,
+  Set<String> none,
+});
+
+_Visibility _seenBy(
+  String label, {
+  Set<String> all = const {},
+  Set<String> any = const {},
+  Set<String> none = const {},
+}) => (label: label, all: all, any: any, none: none);
+
+const _bookingOnly = {permBooking};
+const _bookingMoney = {permBooking, permMoney};
+const _bookingOrClean = {permBooking, permClean};
+
+final _notificationTypes = <String, _Visibility>{
+  'BOOKING_CREATED': _seenBy('Đặt phòng mới', all: _bookingOnly),
+  'BOOKING_RESCHEDULED': _seenBy('Đổi ngày/đổi phòng', all: _bookingOnly),
+  'BOOKING_CANCELLED': _seenBy('Huỷ đơn', all: _bookingOnly),
+  'GUEST_CHECKED_IN': _seenBy('Khách nhận phòng', all: _bookingOnly),
+  'GUEST_CHECKED_OUT': _seenBy('Khách trả phòng', any: _bookingOrClean),
+  'PAYMENT_RECEIVED': _seenBy('Thu tiền', all: _bookingMoney),
+  'ORDER_OVERDUE': _seenBy('Đơn quá giờ', all: _bookingOnly),
+  'ORDER_OVERLAP': _seenBy('Chồng giờ', all: _bookingOnly),
+  'ROOM_DIRTY_GUEST_SOON': _seenBy(
+    'Phòng bẩn sắp có khách',
+    any: _bookingOrClean,
+  ),
+  'CHECKOUT_SOON': _seenBy('Sắp tới giờ out', any: _bookingOrClean),
+  'ROOM_SOON_DIRTY': _seenBy(
+    'Phòng sắp bẩn',
+    all: {permClean},
+    none: {permCreate},
+  ),
+  'ROOM_DIRTY_WAITING': _seenBy(
+    'Phòng bẩn – chờ dọn',
+    all: {permClean},
+    none: {permCreate},
+  ),
+  'ROOM_STATUS_CHANGED': _seenBy(
+    'Cập nhật trạng thái phòng',
+    all: _bookingOnly,
+  ),
+  'SERVICE_USED': _seenBy('Sử dụng dịch vụ', all: _bookingOnly),
+  'PRICE_CHANGED': _seenBy('Thay đổi giá', all: {permPrice}),
+  'REFUND': _seenBy('Hoàn tiền', all: _bookingMoney),
+  'ORDER_PRICE_CHANGED': _seenBy('Thay đổi giá phòng', all: _bookingMoney),
+  'ORDER_NOTE_UPDATED': _seenBy('Cập nhật ghi chú', all: _bookingOnly),
+  'ROOM_CREATED': _seenBy('Phòng mới', all: _bookingOnly),
+};
+
+/// NotificationText.Rows: dòng trống bị bỏ, gạch ngăn gắn vào dòng kế tiếp.
+class _NoticeRows {
+  final list = <Map<String, Object?>>[];
+  bool _divider = false;
+
+  void _put(Map<String, Object?> row) {
+    list.add({...row, if (_divider) 'divider': true});
+    _divider = false;
+  }
+
+  void add(String label, String? value, {bool danger = false}) {
+    if (value == null || value.trim().isEmpty) return;
+    _put({'label': label, 'value': value, if (danger) 'danger': true});
+  }
+
+  void change(String label, String from, String to) => _put({
+    'label': label,
+    'value': '$from → $to',
+    'oldValue': from,
+    'newValue': to,
+  });
+
+  void divider() => _divider = list.isNotEmpty;
+}
+
 /// Một lần bảng phòng thật sự bị ghi.
 typedef QaWrite = ({int roomId, String status, String by});
 
@@ -516,11 +633,19 @@ class QaCall {
     this.body, {
     this.raw = '',
     this.key,
-  });
+    Map<String, List<String>>? queryAll,
+  }) : queryAll =
+           queryAll ??
+           {
+             for (final e in query.entries) e.key: [e.value],
+           };
 
   final String method;
   final String path;
   final Map<String, String> query;
+
+  /// Như [query], giữ đủ mọi giá trị của tham số lặp lại.
+  final Map<String, List<String>> queryAll;
   final String? bearer;
   final Map<String, Object?> body;
 
@@ -673,6 +798,15 @@ class QaServer extends http.BaseClient {
   final List<QaTaskWrite> taskWrites = [];
   final List<QaFoodWrite> foodWrites = [];
 
+  /// Bảng notification, thứ tự nào cũng được.
+  List<QaNotification> notifications = [];
+
+  /// notification_read_mark: mốc "đọc hết" theo mã người dùng.
+  final Map<int, int> readMarks = {};
+
+  /// notification_read: (mã người dùng, mã thông báo), chỉ gồm dòng đã ghi thật.
+  final Set<(int, int)> readRows = {};
+
   /// Bảng idempotency_key: (khoá, người gọi, api) tới (thân, kết quả).
   final _idempotency = <(String, String, String), (String, String)>{};
 
@@ -779,6 +913,10 @@ class QaServer extends http.BaseClient {
       calls.where((c) => c.path.startsWith('/api/room-photos/'));
   Iterable<QaCall> get reports =>
       calls.where((c) => c.path.startsWith('/api/reports/'));
+  Iterable<QaCall> get notificationLists => to('/api/notifications');
+  Iterable<QaCall> get notificationWrites => calls.where(
+    (c) => c.method == 'POST' && c.path.startsWith('/api/notifications/'),
+  );
   Iterable<QaCall> get puts => calls.where((c) => c.method == 'PUT');
 
   /// Mọi lệnh ghi nghiệp vụ, không tính đăng nhập và làm mới.
@@ -897,6 +1035,7 @@ class QaServer extends http.BaseClient {
       auth?.replaceFirst('Bearer ', ''),
       raw.isEmpty ? const {} : (jsonDecode(raw) as Map<String, Object?>),
       raw: raw,
+      queryAll: request.url.queryParametersAll,
       key: request.headers.entries
           .where((h) => h.key.toLowerCase() == 'idempotency-key')
           .map((h) => h.value)
@@ -1033,6 +1172,12 @@ class QaServer extends http.BaseClient {
         return _reportDebts(user, call);
       case 'GET /api/service-items':
         return _Reply(200, {'items': serviceItems});
+      case 'GET /api/notifications':
+        return _notificationList(user, call);
+      case 'GET /api/notifications/summary':
+        return _notificationSummary(user, call);
+      case 'POST /api/notifications/read-all':
+        return _readAllNotifications(user, call);
     }
     const photoPath = '/api/room-photos/';
     if (call.method == 'GET' && call.path.startsWith(photoPath)) {
@@ -1053,7 +1198,9 @@ class QaServer extends http.BaseClient {
     final task = idIn(r'/api/cleaning-tasks/(\d+)');
     final detail = idIn(r'/api/orders/(\d+)');
     final stays = idIn(r'/api/customers/(\d+)/stays');
+    final notice = idIn(r'/api/notifications/(\d+)/read');
     return switch (call.method) {
+      'POST' when notice != null => _readNotification(user, notice, call),
       'GET' when detail != null => _orderDetail(user, detail),
       'GET' when stays != null => _customerStays(user, stays),
       'PUT' when status != null => _setStatus(user, status, call),
@@ -1267,6 +1414,456 @@ class QaServer extends http.BaseClient {
             },
       ],
     });
+  }
+
+  // ---------------------------------------------------------- Thông báo
+
+  /// NotificationService.typeCodes: loại được hỏi giao với loại người này thấy.
+  static Set<String> _noticeTypes(QaUser user, [Iterable<String>? wanted]) => {
+    for (final MapEntry(key: type, value: v) in _notificationTypes.entries)
+      if (user.permissions.containsAll(v.all) &&
+          !v.none.any(user.permissions.contains) &&
+          (v.any.isEmpty || v.any.any(user.permissions.contains)) &&
+          (wanted == null || wanted.isEmpty || wanted.contains(type)))
+        type,
+  };
+
+  bool _isNoticeRead(QaUser user, int id) =>
+      id <= (readMarks[user.id] ?? 0) || readRows.contains((user.id, id));
+
+  /// Mã giảm dần.
+  List<QaNotification> _noticesFor(
+    QaUser user, {
+    Iterable<String>? types,
+    int? facilityId,
+    bool unread = false,
+  }) {
+    final seen = _noticeTypes(user, types);
+    return [
+      for (final n in notifications)
+        if (seen.contains(n.type) &&
+            (facilityId == null || n.facilityId == facilityId) &&
+            !(unread && _isNoticeRead(user, n.id)))
+          n,
+    ]..sort((a, b) => b.id.compareTo(a.id));
+  }
+
+  Map<String, Object?> _unreadCount(
+    QaUser user, {
+    Iterable<String>? types,
+    int? facilityId,
+  }) {
+    final count = _noticesFor(
+      user,
+      types: types,
+      facilityId: facilityId,
+      unread: true,
+    ).length;
+    return {'count': count > 100 ? 100 : count, 'capped': count >= 100};
+  }
+
+  _Reply _notificationList(QaUser user, QaCall call) {
+    const known = {'type', 'facilityId', 'limit', 'beforeId', 'unreadOnly'};
+    if (!known.containsAll(call.query.keys)) {
+      throw UnimplementedError('QaServer chưa dựng: ${call.query.keys}');
+    }
+    final types = [
+      for (final value in call.queryAll['type'] ?? const <String>[])
+        ...value.split(',').where((t) => t.isNotEmpty),
+    ];
+    if (!types.every(_notificationTypes.containsKey)) return _badRequest;
+    int? number(String name) => int.tryParse(call.query[name] ?? '');
+    for (final name in ['facilityId', 'limit', 'beforeId']) {
+      final raw = call.query[name] ?? '';
+      if (raw.isEmpty) continue;
+      final value = number(name);
+      if (value == null) return _badRequest;
+      if (value < 1 || (name == 'limit' && value > 100)) return _badBody;
+    }
+    final unread = call.query['unreadOnly'] ?? '';
+    if (!const {'', 'true', 'false'}.contains(unread)) return _badRequest;
+    final limit = number('limit') ?? 20;
+    final before = number('beforeId');
+    final page = _noticesFor(
+      user,
+      types: types,
+      facilityId: number('facilityId'),
+      unread: unread == 'true',
+    ).where((n) => before == null || n.id < before).take(limit).toList();
+    return _Reply(200, {
+      'items': [for (final n in page) _notice(user, n)],
+      'nextBeforeId': page.length == limit ? page.last.id : null,
+    });
+  }
+
+  _Reply _notificationSummary(QaUser user, QaCall call) {
+    final raw = call.query['facilityId'] ?? '';
+    final facilityId = int.tryParse(raw);
+    if (raw.isNotEmpty && facilityId == null) return _badRequest;
+    if (facilityId != null && facilityId < 1) return _badBody;
+    const action = ['ORDER_OVERDUE', 'ORDER_OVERLAP', 'ROOM_DIRTY_GUEST_SOON'];
+    return _Reply(200, {
+      'total': _noticesFor(user, facilityId: facilityId).length,
+      'unread': _unreadCount(user, facilityId: facilityId),
+      // Không thấy loại nào thì 0, không thành "mọi loại"
+      'action': _unreadCount(user, types: action, facilityId: facilityId),
+    });
+  }
+
+  /// Khoá kiểm trước, rồi mới tới thông báo.
+  _Reply _readNotification(QaUser user, int id, QaCall call) =>
+      _runOnce(user, call, 'POST /api/notifications/$id/read', const {}, () {
+        if (!_noticesFor(user).any((n) => n.id == id)) {
+          return _error(404, 'NOT_FOUND', 'Không tìm thấy thông báo.');
+        }
+        final changed = !_isNoticeRead(user, id);
+        if (changed) readRows.add((user.id, id));
+        return _Reply(200, {'id': id, 'read': true, 'changed': changed});
+      });
+
+  /// doMarkAllRead: mốc chỉ nâng tới thông báo cũ hơn 60 giây, phần mới hơn ghi
+  /// từng dòng người này thấy.
+  _Reply _readAllNotifications(QaUser user, QaCall call) {
+    // Lệnh qua mạng mà không có thân
+    if (call.bearer != null && call.raw.isEmpty) return _badRequest;
+    final upToId = call.body['upToId'];
+    if (upToId is! int?) return _badRequest;
+    if (upToId != null && upToId < 0) return _badBody;
+    return _runOnce(
+      user,
+      call,
+      'POST /api/notifications/read-all',
+      {'upToId': upToId},
+      () {
+        final highest = notifications.fold(0, (m, n) => max(m, n.id));
+        final upTo = upToId == null || upToId > highest ? highest : upToId;
+        final cut = wallClock().subtract(const Duration(seconds: 60));
+        final mark = notifications
+            .where((n) => n.id <= upTo && !n.occurredAt.isAfter(cut))
+            .fold(0, (m, n) => max(m, n.id));
+        readMarks[user.id] = max(readMarks[user.id] ?? 0, mark);
+        for (final n in _noticesFor(user, unread: true)) {
+          if (n.id <= upTo) readRows.add((user.id, n.id));
+        }
+        return _Reply(200, {'upToId': upTo, 'unread': _unreadCount(user)});
+      },
+    );
+  }
+
+  /// NotificationService.toItem. ALWAYS: trường trống vẫn có, bằng null.
+  Map<String, Object?> _notice(QaUser user, QaNotification n) {
+    final name = user.permissions.contains(permContact) ? n.guestName : null;
+    final money = user.permissions.contains(permMoney);
+    final (title, message, rows) = _noticeText(n, name, money);
+    return {
+      'id': n.id,
+      'type': n.type,
+      'title': title,
+      'facilityId': n.facilityId,
+      'orderCode': n.orderCode,
+      'roomId': rooms.where((r) => r.code == n.roomCode).firstOrNull?.id,
+      'roomCode': n.roomCode,
+      'actor': n.actor,
+      'occurredAt': qaInstant(n.occurredAt),
+      'read': _isNoticeRead(user, n.id),
+      'guestName': leakContact ? n.guestName : name,
+      'guestPhone': leakContact || user.permissions.contains(permContact)
+          ? n.guestPhone
+          : null,
+      'amount': leakMoney || money ? n.amount : null,
+      'detail': n.detail,
+      'message': message,
+      'sections': [
+        if (rows.isNotEmpty) {'rows': rows},
+      ],
+    };
+  }
+
+  /// NotificationText.compose: tiêu đề, câu, bảng chi tiết.
+  (String, String, List<Map<String, Object?>>) _noticeText(
+    QaNotification n,
+    String? guest,
+    bool money,
+  ) {
+    String? join(String by, List<String?> parts) {
+      final kept = [
+        for (final p in parts)
+          if (p != null && p.trim().isNotEmpty) p,
+      ];
+      return kept.isEmpty ? null : kept.join(by);
+    }
+
+    String two(int v) => '$v'.padLeft(2, '0');
+    String day(DateTime t) {
+      final v = t.toUtc().add(const Duration(hours: 7));
+      return '${two(v.day)}/${two(v.month)}';
+    }
+
+    String clock(DateTime t) {
+      final v = t.toUtc().add(const Duration(hours: 7));
+      return '${two(v.hour)}:${two(v.minute)}';
+    }
+
+    String? timeDay(DateTime? t) => t == null ? null : '${clock(t)} ${day(t)}';
+    String? range(DateTime? a, DateTime? b) =>
+        a == null || b == null ? null : '${day(a)}-${day(b)}';
+    String? stay(DateTime? a, DateTime? b, [int? guests]) {
+      if (a == null || b == null) return null;
+      final nights = qaDayStart(qaDay(b)).difference(qaDayStart(qaDay(a)));
+      return join(' · ', [
+        nights.inDays >= 1
+            ? '${day(a)} → ${day(b)} · ${nights.inDays} đêm'
+            : '${timeDay(a)} → ${clock(b)}',
+        if (guests != null) '$guests khách',
+      ]);
+    }
+
+    String? vnd(int? v) => v == null ? null : _dong(v);
+    final d = n.detail;
+    DateTime? time(String key, [DateTime? fallback]) =>
+        DateTime.tryParse(d[key] ?? '') ?? fallback;
+
+    final o = bookings.where((b) => b.code == n.orderCode).firstOrNull;
+    final facilityId = n.facilityId;
+    final facility =
+        facilities.where((f) => f['id'] == facilityId).firstOrNull?['name']
+            as String?;
+    final code = n.orderCode == null ? 'Đơn' : 'Đơn ${n.orderCode}';
+    final roomCode = n.roomCode;
+    final roomText = roomCode ?? '';
+    final roomAt = join(' · ', [facility, roomCode]);
+    final who = n.actor.startsWith('system')
+        ? 'Hệ thống'
+        : users
+                  .where((u) => 'user:${u.username}' == n.actor)
+                  .firstOrNull
+                  ?.displayName ??
+              n.actor.split(':').last;
+    final by = ' bởi $who';
+    final source = o == null
+        ? null
+        : sources.where((s) => s.$1 == o.sourceId).firstOrNull?.$2;
+    final sums = o?._money;
+    final total = sums?['orderTotal'];
+    final paid = sums == null ? null : sums['paid']! - sums['refunded']!;
+    final amount = money ? n.amount : null;
+    final method = d['paymentMethodName'];
+    final rows = _NoticeRows();
+    void moneyRows({bool divider = false}) {
+      if (!money || paid == null || total == null) return;
+      if (divider) rows.divider();
+      final left = total - paid;
+      rows
+        ..add('Đã thu / tổng', '${vnd(paid)} / ${vnd(total)}')
+        ..add('Còn lại', vnd(left), danger: left > 0);
+    }
+
+    var title = _notificationTypes[n.type]!.label;
+    final String text;
+    switch (n.type) {
+      case 'BOOKING_CREATED':
+        final from = time('checkInAt', o?.checkIn);
+        final to = time('checkOutAt', o?.checkOut);
+        final channel = d['bookingSourceName'] ?? source;
+        final dates = range(from, to);
+        final sum = money ? vnd(amount ?? total) : null;
+        text = join(' - ', [
+          code,
+          channel,
+          if (guest != null) 'từ $guest',
+          if (dates != null) 'Ngày $dates',
+          sum,
+        ])!;
+        rows
+          ..add('Kênh · Khách', join(' · ', [channel, guest]))
+          ..add('Lưu trú', stay(from, to, o == null ? null : 2))
+          ..add('Phòng', roomAt)
+          ..add('Tổng tiền', sum)
+          ..add('Đã thu', money ? vnd(paid) : null);
+      case 'BOOKING_CANCELLED':
+        title = 'Hủy phòng';
+        final dates = range(
+          time('checkInAt', o?.checkIn),
+          time('checkOutAt', o?.checkOut),
+        );
+        text =
+            '${join(' - ', [code, source, if (guest != null) 'từ $guest', if (dates != null) 'Ngày $dates'])} đã bị huỷ';
+        rows
+          ..add('Người huỷ', who)
+          ..add('Phòng vừa trả về', roomAt)
+          ..add(
+            'Số tiền giữ lại',
+            money && paid != null && paid > 0 ? vnd(paid) : null,
+          );
+      case 'GUEST_CHECKED_IN' || 'GUEST_CHECKED_OUT':
+        final into = n.type == 'GUEST_CHECKED_IN';
+        text = '$code - phòng $roomText đã ${into ? 'nhận' : 'trả'} phòng$by';
+        rows
+          ..add('Phòng', roomAt)
+          ..add(
+            into ? 'Giờ nhận thực tế' : 'Giờ trả thực tế',
+            timeDay(time(into ? 'actualCheckInAt' : 'actualCheckOutAt')),
+          );
+        moneyRows();
+      case 'PAYMENT_RECEIVED':
+        title = 'Thêm thanh toán';
+        text =
+            '$code thêm thanh toán${amount == null ? '' : ' ${vnd(amount)}'}'
+            '${method == null ? '' : ' ($method)'}$by'
+            '${!money || paid == null ? '' : ', còn lại ${vnd(total! - paid)}'}';
+        rows
+          ..add('Số tiền', vnd(amount))
+          ..add('Hình thức', method)
+          ..add('Ghi nhận bởi', who);
+        moneyRows(divider: true);
+      case 'REFUND':
+        text =
+            '$code hoàn tiền${amount == null ? '' : ' ${vnd(amount)}'}'
+            '${method == null ? '' : ' ($method)'}$by';
+        rows
+          ..add('Số tiền hoàn', vnd(amount))
+          ..add('Hình thức', method)
+          ..add('Người thực hiện', who);
+      case 'SERVICE_USED':
+        final name = d['serviceName'] ?? 'dịch vụ';
+        final quantity = d['quantity'];
+        final q = int.tryParse(quantity ?? '') ?? 0;
+        text =
+            '$code - phòng $roomText ghi thêm dịch vụ $name'
+            '${quantity == null ? '' : ' ×$quantity'}'
+            '${amount == null ? '' : ' - ${vnd(amount)}'}$by';
+        rows
+          ..add(
+            'Dịch vụ',
+            join(' · ', [
+              name,
+              if (quantity != null) '×$quantity',
+              if (amount != null && q > 0 && amount % q == 0)
+                '${vnd(amount ~/ q)}/lần',
+            ]),
+          )
+          ..add('Ghi vào', roomText.isEmpty ? null : 'Phòng $roomText')
+          ..add('Người ghi', who);
+        if (money && sums != null) {
+          rows
+            ..divider()
+            ..add('Tổng dịch vụ của đơn', vnd(sums['serviceTotal']));
+        }
+      case 'BOOKING_RESCHEDULED':
+        final (oldRoom, newRoom) = (d['oldRoomCode'], d['newRoomCode']);
+        final (oldIn, oldOut) = (time('oldCheckInAt'), time('oldCheckOutAt'));
+        final newIn = time('newCheckInAt', o?.checkIn);
+        final newOut = time('newCheckOutAt', o?.checkOut);
+        bool same(DateTime? a, DateTime? b) =>
+            a == null || b == null || a.isAtSameMomentAs(b);
+        final moved = oldRoom != null && newRoom != null;
+        if (moved && same(oldIn, newIn) && same(oldOut, newOut)) {
+          title = 'Đổi phòng';
+          String at(String r) => facility == null ? r : '$r ($facility)';
+          text = '$code đổi phòng từ ${at(oldRoom)} sang ${at(newRoom)}$by';
+          rows
+            ..change('Phòng', oldRoom, newRoom)
+            ..add('Loại phòng', facility);
+        } else {
+          title = moved ? 'Đổi ngày, đổi phòng' : 'Đổi ngày';
+          final (from, to) = (range(oldIn, oldOut), range(newIn, newOut));
+          text =
+              '$code - phòng ${newRoom ?? roomText} - đổi ngày'
+              '${from == null || to == null ? '' : ' từ $from sang $to'}'
+              '${d['change'] == 'EXTEND' ? ' (thêm giờ)' : ''}$by';
+          if (!same(oldIn, newIn)) {
+            rows.change('Giờ nhận', timeDay(oldIn)!, timeDay(newIn)!);
+          }
+          if (!same(oldOut, newOut)) {
+            rows.change('Giờ trả', timeDay(oldOut)!, timeDay(newOut)!);
+          }
+          if (moved) rows.change('Phòng', oldRoom, newRoom);
+          rows
+            ..divider()
+            ..add('Phòng', roomAt)
+            ..add('Lưu trú', stay(newIn, newOut));
+        }
+        rows.add('Người thực hiện', who);
+      case 'ROOM_STATUS_CHANGED':
+        String name(String? s) => switch (s) {
+          'CLEAN' => 'Sẵn sàng',
+          'DIRTY' => 'Phòng bẩn',
+          _ => s ?? '?',
+        };
+        text =
+            'Phòng $roomText đổi trạng thái từ ${name(d['oldStatus'])} sang '
+            '${name(d['newStatus'])}$by';
+      case 'ORDER_OVERDUE':
+        final out = o?.checkOut;
+        // Máy chủ nói "khách còn nợ" với cả người thiếu money.view
+        text =
+            '$code - phòng $roomText đã quá giờ trả'
+            '${out == null ? '' : ' ${timeDay(out)}'}'
+            '${d['alertKind'] == 'OVERDUE_WITH_BALANCE' ? ', khách còn nợ' : ', chưa bấm trả phòng'}';
+        rows
+          ..add('Phòng', roomAt)
+          ..add('Giờ trả', timeDay(out));
+        moneyRows();
+      case 'ORDER_OVERLAP':
+        final other = d['otherOrderCode'];
+        text =
+            'Phòng $roomText: $code chồng giờ'
+            '${other == null ? '' : ' với đơn $other'}';
+        rows
+          ..add('Phòng', roomAt)
+          ..add('Lưu trú', stay(o?.checkIn, o?.checkOut))
+          ..add('Đơn trùng', other);
+      case 'ROOM_DIRTY_GUEST_SOON':
+        final at = timeDay(time('checkInAt', o?.checkIn));
+        text =
+            'Phòng $roomText chưa dọn, khách '
+            '${code.replaceFirst('Đơn', 'đơn')} vào lúc $at';
+        rows
+          ..add('Phòng', roomAt)
+          ..add('Giờ khách vào', at);
+      case 'CHECKOUT_SOON':
+        final at = timeDay(time('checkOutAt', o?.checkOut));
+        text = '$code - phòng $roomText sắp tới giờ trả $at';
+        rows
+          ..add('Phòng', roomAt)
+          ..add('Giờ trả', at);
+      case 'PRICE_CHANGED':
+        final what = [
+          if (d['roomTypeName'] case final v?) 'loại phòng $v',
+          if (d['date'] case final v?) 'ngày $v',
+          if (d['parameterLabel'] case final v?) 'tham số $v',
+        ].firstOrNull;
+        text = 'Thay đổi giá${what == null ? '' : ' $what'}$by';
+        rows.add('Người thực hiện', who);
+      case 'ORDER_PRICE_CHANGED':
+        title = 'Thay đổi giá';
+        final was = money ? vnd(int.tryParse(d['oldRoomCharge'] ?? '')) : null;
+        final now = money ? vnd(int.tryParse(d['newRoomCharge'] ?? '')) : null;
+        final known = was != null && now != null;
+        text =
+            '$code${roomText.isEmpty ? '' : ' phòng $roomText'} đổi giá'
+            '${known ? ' $was thành $now' : ''}$by';
+        if (known) rows.change('Giá phòng', was, now);
+        if (amount != null) {
+          rows
+            ..divider()
+            ..add('Tổng đơn', vnd(amount));
+        }
+        rows.add('Người thực hiện', who);
+      case 'ORDER_NOTE_UPDATED':
+        text =
+            '$code${roomText.isEmpty ? '' : ' - phòng $roomText'} cập nhật '
+            'ghi chú$by';
+        rows
+          ..add('Phòng', roomAt)
+          ..add('Người thực hiện', who);
+      case 'ROOM_CREATED':
+        final at = d['facilityName'] ?? facility;
+        text = 'Phòng $roomText${at == null ? '' : ' ($at)'} được tạo$by';
+      default:
+        text = join(' - ', [code, if (roomText.isNotEmpty) 'phòng $roomText'])!;
+    }
+    return (title, text, rows.list);
   }
 
   // ------------------------------------------------- Tổng quan, Cảnh báo

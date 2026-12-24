@@ -734,9 +734,7 @@ void main() {
     });
   });
 
-  qaTest('C28: thiếu quyền xem: hiện câu, không gọi API, không thanh dưới', (
-    tester,
-  ) async {
+  qaTest('C28: thiếu quyền xem: hiện câu, không gọi API', (tester) async {
     final server = _server(permissions: {permClean, permDirty});
     final app = await _open(tester, server);
     expect(
@@ -746,7 +744,6 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(_tabBar, findsNothing);
     final calls = server.calls.length;
     app.background();
     app.foreground();

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../features/guests/data/customer.dart';
+import '../features/notifications/data/app_notification.dart';
 import 'theme.dart';
 
 /// Các màn của app, màn hay dùng trên điện thoại đứng trước.
@@ -30,6 +31,7 @@ enum AppTab {
   overdue('Đơn quá giờ', Icons.timer_off_outlined, Icons.timer_off),
   reports('Báo cáo', Icons.bar_chart_outlined, Icons.bar_chart),
   alerts('Cảnh báo', Icons.warning_amber_outlined, Icons.warning_amber),
+  notifications('Thông báo', Icons.notifications_outlined, Icons.notifications),
 
   /// Danh sách các màn không đủ chỗ trên thanh dưới.
   more('Thêm', Icons.more_horiz, Icons.more_horiz);
@@ -66,6 +68,8 @@ List<AppTab> screensFor(Set<String> permissions) => [
   // Như menu web, quản lý nhóm dọn không thấy
   if (permissions.contains('report.view') && !_isCleaningLead(permissions))
     AppTab.reports,
+  // Đứng cuối để thanh dưới và màn mở đầu của các vai trò cũ không đổi
+  if (canViewNotifications(permissions)) AppTab.notifications,
 ];
 
 /// Màn 360 dp chữ to chỉ đủ chỗ cho bốn thẻ.

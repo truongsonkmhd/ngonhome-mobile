@@ -27,6 +27,7 @@ const _calendar = AppTab.roomCalendar;
 const _guests = AppTab.guests;
 const _customers = AppTab.customers;
 const _reports = AppTab.reports;
+const _notices = AppTab.notifications;
 const _more = AppTab.more;
 
 Future<List<AppTab>> _pumpBar(
@@ -53,7 +54,7 @@ Future<List<AppTab>> _pumpBar(
 
 void main() {
   for (final (name, permissions, tabs, home) in [
-    ('C28: chỉ báo sạch', {_clean}, [_rooms], _rooms),
+    ('C28: chỉ báo sạch', {_clean}, [_rooms, _notices], _rooms),
     (
       'C28: chỉ báo bẩn',
       {_dirty, _view, _create},
@@ -77,7 +78,7 @@ void main() {
     (
       'C1: vai trò Dọn phòng',
       {_short, _clean, _dirty},
-      [_rooms, _schedule],
+      [_rooms, _schedule, _notices],
       _rooms,
     ),
     (
@@ -89,7 +90,7 @@ void main() {
     (
       'C1: quản lý nhóm dọn xem đơn, không tạo đơn',
       {_short, _clean, _dirty, _view, _lead},
-      [_rooms, _schedule, _calendar],
+      [_rooms, _schedule, _calendar, _notices],
       _rooms,
     ),
     (
@@ -115,16 +116,17 @@ void main() {
     (
       'F007: quản lý nhóm dọn chỉ xem lịch',
       {_full, _view, _lead},
-      [_calendar],
+      [_calendar, _notices],
       _calendar,
     ),
     ('F009: chỉ xem báo cáo', {_report}, [_reports], _reports),
     (
       'F009: quản lý nhóm dọn không thấy báo cáo',
       {_short, _view, _lead, _report},
-      [_schedule, _calendar],
+      [_schedule, _calendar, _notices],
       _schedule,
     ),
+    ('F010: chỉ quản lý giá', {'price.manage'}, [_notices], _notices),
   ]) {
     test('$name: thẻ và màn mở đầu', () {
       expect(tabsFor(permissions), tabs);
@@ -151,6 +153,7 @@ void main() {
       _guests,
       _overdue,
       _alerts,
+      _notices,
     ]);
     expect(overflowFor({...receptionist, 'guest.contact_view'}), [
       _orders,
@@ -160,11 +163,13 @@ void main() {
       _customers,
       _overdue,
       _alerts,
+      _notices,
     ]);
-    // Thu ngân: Báo cáo đứng cuối, thanh dưới không đổi
+    // Thu ngân có thêm Báo cáo, thanh dưới không đổi
     expect(overflowFor({...receptionist, _report}), [
-      ...overflowFor(receptionist),
+      ...overflowFor(receptionist).where((t) => t != _notices),
       _reports,
+      _notices,
     ]);
     expect(tabsFor({...receptionist, _report}), tabsFor(receptionist));
     for (final permissions in [

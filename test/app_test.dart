@@ -440,16 +440,13 @@ void main() {
     expect(tabLabel('Lịch out'), findsOneWidget);
   });
 
-  testWidgets('C28: thiếu view_short: hiện câu, không thanh dưới, không gọi', (
-    tester,
-  ) async {
+  testWidgets('C28: thiếu view_short: hiện câu, không gọi', (tester) async {
     final app = await _openAs(tester, {'housekeeping.mark_clean'});
     expect(roomsTitle, findsOneWidget);
     expect(
       find.textContaining('chưa được xem danh sách phòng'),
       findsOneWidget,
     );
-    expect(tabBar, findsNothing);
     await _sendLink(tester, '/lich-out');
     await tester.pumpAndSettle();
     expect(roomsTitle, findsOneWidget);
@@ -950,6 +947,84 @@ void main() {
       await tester.pump(const Duration(seconds: 30));
       await _pumpUntilSignedOut(tester, app);
       expect(find.text('Cảnh báo mẫu của 1'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+  });
+
+  group('F010: thông báo,', () {
+    Future<void> openNotices(WidgetTester tester) async {
+      await _tapTab(tester, 'Thêm');
+      await tester.ensureVisible(find.widgetWithText(ListTile, 'Thông báo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Thông báo'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('N12: vào từ Thêm, mở thông báo, mở đơn, Back từng bước; chỉ '
+        'ghi đúng một lệnh đã đọc', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      app.server.requests.clear();
+      await openNotices(tester);
+      expect(noticesTitle, findsOneWidget);
+      await tester.tap(find.text('Đơn mẫu của 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Mở đơn'));
+      await tester.pumpAndSettle();
+      expect(app.server.to(orderPath(1)), hasLength(1));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Đơn mẫu của 1'), findsOneWidget);
+      expect(noticesTitle, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(noticesTitle, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(moreTitle, findsOneWidget);
+      final writes = app.server.requests.where((r) => r.method != 'GET');
+      expect(writes.single.url.path, noticeReadPath(1));
+    });
+
+    testWidgets('N12: mở Dọn phòng đã lọc, Back về Thông báo', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await openNotices(tester);
+      await tester.tap(find.text('Phòng mẫu của 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Mở Dọn phòng'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(roomsTitle, findsOneWidget);
+      expect(find.text('Phòng 301'), findsOneWidget);
+      expect(find.text('Phòng 401'), findsNothing);
+      expect(app.dependencies.roomBoardFilterMemory.read(1)?.facilityId, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(noticesTitle, findsOneWidget);
+      expect(find.text('Phòng mẫu của 1'), findsOneWidget);
+    });
+
+    testWidgets('N11: không quyền nào có thông báo thì không vào được', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {'checkout_schedule.view_short'});
+      await _sendLink(tester, '/thong-bao');
+      await tester.pumpAndSettle();
+      expect(scheduleTitle, findsOneWidget);
+      expect(app.server.to(noticesPath), isEmpty);
+    });
+
+    testWidgets('N13: hết phiên khi đang mở chi tiết thì gỡ ngay', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      await openNotices(tester);
+      await tester.tap(find.text('Đơn mẫu của 1'));
+      await tester.pumpAndSettle();
+      app.sessionsAlive = false;
+      await tester.pump(const Duration(seconds: 30));
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.textContaining('mẫu của 1'), findsNothing);
       await tester.pumpAndSettle();
       expect(loginButton, findsOneWidget);
     });

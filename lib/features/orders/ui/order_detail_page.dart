@@ -48,7 +48,7 @@ void openOrderDetail(
   );
 }
 
-/// Chi tiết đơn, cùng nút nhận phòng, trả phòng, hoàn tác.
+/// Chi tiết đơn, cùng các nút của [StayActions].
 class OrderDetailPage extends StatelessWidget {
   const OrderDetailPage({
     super.key,
@@ -160,28 +160,34 @@ class _DetailPanelState extends State<_DetailPanel>
       final staleSince = c.staleSince;
       return SafeArea(
         top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (staleSince != null) StaleBanner(since: staleSince),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: c.refresh,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(16),
-                  children: _content(c),
+        child: LayoutBuilder(
+          builder: (context, area) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (staleSince != null) StaleBanner(since: staleSince),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: c.refresh,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: _content(c),
+                  ),
                 ),
               ),
-            ),
-            StayActions(
-              controller: c,
-              repository: widget.repository,
-              user: widget.user,
-              now: widget.now,
-              onOpenRooms: widget.onOpenRooms,
-            ),
-          ],
+              // Tính theo chỗ còn lại: bàn phím của hộp có thể đang mở
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: area.maxHeight / 2),
+                child: StayActions(
+                  controller: c,
+                  repository: widget.repository,
+                  user: widget.user,
+                  now: widget.now,
+                  onOpenRooms: widget.onOpenRooms,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     },

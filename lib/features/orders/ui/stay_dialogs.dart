@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/api/api_error.dart';
 import '../../../core/format/money.dart';
 import '../../../core/time/vietnam_time.dart';
 import '../../../core/ui/write_dialog.dart';
@@ -123,7 +124,7 @@ class CheckOutDialog extends StatelessWidget {
   }
 }
 
-class UndoCheckOutDialog extends StatefulWidget {
+class UndoCheckOutDialog extends StatelessWidget {
   const UndoCheckOutDialog({
     super.key,
     required this.detail,
@@ -138,10 +139,186 @@ class UndoCheckOutDialog extends StatefulWidget {
   final Future<StayReply> Function(String reason, String idempotencyKey) send;
 
   @override
-  State<UndoCheckOutDialog> createState() => _UndoCheckOutDialogState();
+  Widget build(BuildContext context) {
+    final order = detail.summary;
+    final out = detail.actualCheckOutAt;
+    return _ReasonDialog(
+      title: 'Hoàn tác trả phòng đơn ${order.code}',
+      facilityName: facilityName,
+      submitLabel: 'Hoàn tác',
+      emptyText: 'Hãy ghi lý do hoàn tác',
+      send: send,
+      lines: [
+        ..._orderLines(order),
+        if (out != null) Text('Đã trả phòng ${formatVietnamDateTime(out)}'),
+        if (out != null && vietnamDateOf(out) != vietnamToday(now))
+          const _Warning(
+            'Đơn đã trả từ ngày khác. Báo cáo đã xem trước đó có thể đổi.',
+          ),
+        const Text(
+          'Đơn về Đang lưu trú để sửa tiếp. Trạng thái dọn của phòng giữ '
+          'nguyên. Sửa xong phải bấm Trả phòng lại.',
+        ),
+      ],
+    );
+  }
 }
 
-class _UndoCheckOutDialogState extends State<UndoCheckOutDialog> {
+/// Câu thay cho câu máy chủ khi huỷ, báo khách không đến bị từ chối. Câu
+/// `REFUND_MISMATCH` của máy chủ có số tiền, không dùng cho ai cả: quyền xem
+/// tiền có thể vừa bị rút.
+String? _closeOrderRejection(
+  ApiException error, {
+  required bool seesMoney,
+}) => switch (error.code) {
+  'VERSION_CONFLICT' =>
+    'Đơn vừa được người khác sửa nên lệnh chưa được ghi. '
+        'Đóng để xem đơn mới.',
+  'REFUND_MISMATCH' =>
+    'Đơn đang giữ tiền của khách nên chưa huỷ được trên app. '
+        '${seesMoney ? _cancelOnWebText : 'Nhờ người được xem tiền huỷ trên web.'}',
+  _ => null,
+};
+
+const _cancelOnWebText =
+    'Huỷ trên web để chọn hoàn lại hay giữ lại: huỷ rồi thì không hoàn '
+    'được nữa.';
+
+/// Vì sao app không huỷ đơn đang giữ [held] đồng của khách.
+String cancelBlockedText(int held) => held > 0
+    ? 'Đơn đang giữ ${formatDong(held)} của khách. $_cancelOnWebText'
+    : 'Đơn đã hoàn nhiều hơn đã thu ${formatDong(-held)}. '
+          'Kiểm tra sổ thanh toán trên web trước khi huỷ.';
+
+class CancelOrderDialog extends StatelessWidget {
+  const CancelOrderDialog({
+    super.key,
+    required this.detail,
+    required this.facilityName,
+    required this.send,
+  });
+
+  final OrderDetail detail;
+  final String? facilityName;
+  final Future<StayReply> Function(String reason, String idempotencyKey) send;
+
+  @override
+  Widget build(BuildContext context) {
+    final order = detail.summary;
+    return _ReasonDialog(
+      title: 'Huỷ đơn ${order.code}',
+      facilityName: facilityName,
+      submitLabel: 'Huỷ đơn',
+      closeLabel: 'Không huỷ',
+      emptyText: 'Hãy ghi lý do huỷ',
+      rejectionText: (e) =>
+          _closeOrderRejection(e, seesMoney: order.money != null),
+      send: send,
+      lines: [
+        ..._closeOrderLines(detail),
+        Text(
+          order.money == null
+              ? 'Đơn đang giữ tiền của khách thì máy chủ sẽ không cho huỷ '
+                    'trên app.'
+              : 'Đơn không giữ tiền của khách.',
+        ),
+        _Warning('Huỷ rồi không lùi lại được.${_roomFreedText(order)}'),
+      ],
+    );
+  }
+}
+
+class NoShowDialog extends StatelessWidget {
+  const NoShowDialog({
+    super.key,
+    required this.detail,
+    required this.facilityName,
+    required this.now,
+    required this.send,
+  });
+
+  final OrderDetail detail;
+  final String? facilityName;
+  final DateTime now;
+  final Future<StayReply> Function(String idempotencyKey) send;
+
+  @override
+  Widget build(BuildContext context) {
+    final order = detail.summary;
+    final held = order.money?.held;
+    return WriteDialog(
+      title: 'Khách không đến, đơn ${order.code}',
+      facilityName: facilityName,
+      submitLabel: 'Khách không đến',
+      rejectionText: (e) => _closeOrderRejection(e, seesMoney: held != null),
+      send: send,
+      content: (_) => _Lines([
+        ..._closeOrderLines(detail),
+        Text(
+          held == null
+              ? 'Tiền khách đã trả (nếu có) được giữ lại hết, không hoàn.'
+              : held > 0
+              ? 'Giữ lại hết ${formatDong(held)} khách đã trả, không hoàn.'
+              : 'Đơn không giữ tiền của khách.',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        if (now.isBefore(order.checkInAt))
+          const _Warning(
+            'Theo giờ trên máy này thì chưa tới giờ nhận phòng. Máy chủ chỉ '
+            'nhận lệnh khi đã qua giờ nhận.',
+          ),
+        _Warning(
+          'Không lùi lại được, cũng không hoàn tiền được nữa.'
+          '${_roomFreedText(order)}',
+        ),
+      ]),
+    );
+  }
+}
+
+/// Đơn chưa xếp phòng thì không chiếm phòng nào.
+String _roomFreedText(OrderSummary order) =>
+    order.unassigned ? '' : ' Phòng được mở bán lại.';
+
+List<Widget> _closeOrderLines(OrderDetail detail) => [
+  ..._orderLines(detail.summary),
+  Text('Giờ nhận ${formatVietnamDateTime(detail.summary.checkInAt)}'),
+  Text('Giờ trả ${formatVietnamDateTime(detail.summary.checkOutAt)}'),
+  if (detail.sameBooking.isNotEmpty)
+    const Text('Các đơn khác cùng lần đặt giữ nguyên.'),
+];
+
+/// Hộp ghi có ô lý do bắt buộc.
+class _ReasonDialog extends StatefulWidget {
+  const _ReasonDialog({
+    required this.title,
+    required this.facilityName,
+    required this.submitLabel,
+    this.closeLabel = 'Huỷ',
+    required this.emptyText,
+    this.rejectionText,
+    required this.lines,
+    required this.send,
+  });
+
+  final String title;
+  final String? facilityName;
+  final String submitLabel;
+  final String closeLabel;
+
+  /// Câu báo khi chưa có lý do.
+  final String emptyText;
+  final String? Function(ApiException error)? rejectionText;
+
+  /// Nội dung phía trên ô lý do.
+  final List<Widget> lines;
+  final Future<StayReply> Function(String reason, String idempotencyKey) send;
+
+  @override
+  State<_ReasonDialog> createState() => _ReasonDialogState();
+}
+
+class _ReasonDialogState extends State<_ReasonDialog> {
   final _reason = TextEditingController();
   final _focus = FocusNode();
 
@@ -153,7 +330,7 @@ class _UndoCheckOutDialogState extends State<UndoCheckOutDialog> {
   String? get _error => _text.length > _reasonMaxLength
       ? 'Lý do dài ${_text.length} ký tự, tối đa $_reasonMaxLength.'
       : _text.isEmpty && _emptyRejected
-      ? 'Hãy ghi lý do hoàn tác'
+      ? widget.emptyText
       : null;
 
   bool _validate() {
@@ -171,39 +348,28 @@ class _UndoCheckOutDialogState extends State<UndoCheckOutDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final order = widget.detail.summary;
-    final out = widget.detail.actualCheckOutAt;
-    return WriteDialog(
-      title: 'Hoàn tác trả phòng đơn ${order.code}',
-      facilityName: widget.facilityName,
-      submitLabel: 'Hoàn tác',
-      validate: _validate,
-      send: (key) => widget.send(_text, key),
-      content: (locked) => _Lines([
-        ..._orderLines(order),
-        if (out != null) Text('Đã trả phòng ${formatVietnamDateTime(out)}'),
-        if (out != null && vietnamDateOf(out) != vietnamToday(widget.now))
-          const _Warning(
-            'Đơn đã trả từ ngày khác. Báo cáo đã xem trước đó có thể đổi.',
-          ),
-        const Text(
-          'Đơn về Đang lưu trú để sửa tiếp. Trạng thái dọn của phòng giữ '
-          'nguyên. Sửa xong phải bấm Trả phòng lại.',
-        ),
-        TextField(
-          controller: _reason,
-          focusNode: _focus,
-          enabled: !locked,
-          minLines: 1,
-          maxLines: 4,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(labelText: 'Lý do', errorText: _error),
-          onChanged: (_) => setState(() {}),
-        ),
-      ]),
-    );
-  }
+  Widget build(BuildContext context) => WriteDialog(
+    title: widget.title,
+    facilityName: widget.facilityName,
+    submitLabel: widget.submitLabel,
+    closeLabel: widget.closeLabel,
+    validate: _validate,
+    rejectionText: widget.rejectionText,
+    send: (key) => widget.send(_text, key),
+    content: (locked) => _Lines([
+      ...widget.lines,
+      TextField(
+        controller: _reason,
+        focusNode: _focus,
+        enabled: !locked,
+        minLines: 1,
+        maxLines: 4,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: InputDecoration(labelText: 'Lý do', errorText: _error),
+        onChanged: (_) => setState(() {}),
+      ),
+    ]),
+  );
 }
 
 /// Phòng đang có khách sau, máy chủ đòi xác nhận lần nữa.

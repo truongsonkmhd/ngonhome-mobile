@@ -188,6 +188,33 @@ class FakeOrderRepository implements OrderRepository {
     reason: reason,
     confirm: confirm,
   ));
+
+  @override
+  Future<void> cancel(
+    int code, {
+    required int version,
+    required String reason,
+    required String idempotencyKey,
+  }) => _stay((
+    command: 'cancel',
+    key: idempotencyKey,
+    version: version,
+    reason: reason,
+    confirm: false,
+  ));
+
+  @override
+  Future<void> noShow(
+    int code, {
+    required int version,
+    required String idempotencyKey,
+  }) => _stay((
+    command: 'no-show',
+    key: idempotencyKey,
+    version: version,
+    reason: null,
+    confirm: false,
+  ));
 }
 
 JsonObject _wire(Object json) => JsonObject.of(jsonDecode(jsonEncode(json)));

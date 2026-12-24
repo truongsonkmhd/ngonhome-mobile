@@ -9,7 +9,8 @@
 // CustomerStayService, và ReportOverviewService, ReportService,
 // ReportLedgerService, và NotificationService, NotificationType,
 // NotificationText, và StayService, OrderAccess (nhận, trả, hoàn tác trả
-// phòng), và RoomLockController, RoomLockService (khoá, mở khoá phòng).
+// phòng), OrderWriter.cancel, noShow, và RoomLockController, RoomLockService
+// (khoá, mở khoá phòng).
 // Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
@@ -40,6 +41,8 @@ const permPrice = 'price.manage';
 const permCheckIn = 'stay.check_in';
 const permCheckOut = 'stay.check_out';
 const permUndo = 'stay.undo_check_out';
+const permCancel = 'booking.cancel';
+const permRefund = 'payment.refund';
 
 /// Bản máy chủ đang được chép; bản sau có đủ luật của bản trước.
 enum QaBackend {
@@ -261,7 +264,10 @@ class QaBooking {
   /// Số của khách, người thiếu quyền không được nhận.
   final String? phone;
   final String? note;
-  final String? cancelReason;
+  String? cancelReason;
+
+  /// Cột retained_amount, ghi lúc huỷ hoặc báo không đến.
+  int? retained;
 
   /// booking_group: các đơn cùng một lần đặt.
   final String? groupKey;
@@ -324,6 +330,9 @@ class QaBooking {
       'balance': balance,
     };
   }
+
+  /// Đã thu trừ đã hoàn.
+  int get _held => _money['paid']! - _money['refunded']!;
 
   bool get _closed => status == 'CANCELLED' || status == 'NO_SHOW';
   bool get _open => status == 'NEW' || status == 'IN_STAY';
@@ -621,7 +630,8 @@ typedef QaTaskWrite = ({
   String by,
 });
 
-/// Một lần đơn thật sự đổi trạng thái: check-in, check-out, undo-check-out.
+/// Một lần đơn thật sự đổi trạng thái: check-in, check-out, undo-check-out,
+/// cancel, no-show.
 typedef QaStayWrite = ({int code, String command, String by});
 
 /// Một dòng nhật ký ROOM_LOCKED hoặc ROOM_UNLOCKED.
@@ -951,6 +961,9 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get stayCalls => calls.where(
     (c) => RegExp(r'^/api/orders/\d+/(check-|undo-)').hasMatch(c.path),
   );
+  Iterable<QaCall> get closeCalls => calls.where(
+    (c) => RegExp(r'^/api/orders/\d+/(cancel|no-show)$').hasMatch(c.path),
+  );
   Iterable<QaCall> get lockCalls =>
       calls.where((c) => RegExp(r'^/api/room-locks(/|$)').hasMatch(c.path));
   Iterable<QaCall> get customerLists => to('/api/customers');
@@ -1036,6 +1049,19 @@ class QaServer extends http.BaseClient {
     if (order.status != 'COMPLETED') throw StateError('Không hoàn tác được.');
     _doUndoCheckOut(order, 'le.tan');
   }
+
+  /// Việc của người khác chen vào ngay lúc lệnh huỷ, không đến tới nơi, sau khi
+  /// app đã đọc lại đơn. Chạy một lần.
+  void Function()? beforeClose;
+
+  void _raceClose() {
+    final race = beforeClose;
+    beforeClose = null;
+    race?.call();
+  }
+
+  /// Thu ngân thu [amount] trên máy khác. Không đổi version của đơn.
+  void collect(int code, int amount) => booking(code).balance -= amount;
 
   /// Mọi access token đang có hết hạn ngay, phiên vẫn sống.
   void expireAccessTokens() {
@@ -1249,11 +1275,15 @@ class QaServer extends http.BaseClient {
     final checkIn = idIn(r'/api/orders/(\d+)/check-in');
     final checkOut = idIn(r'/api/orders/(\d+)/check-out');
     final undo = idIn(r'/api/orders/(\d+)/undo-check-out');
+    final cancel = idIn(r'/api/orders/(\d+)/cancel');
+    final noShow = idIn(r'/api/orders/(\d+)/no-show');
     final lock = idIn(r'/api/room-locks/(\d+)');
     return switch (call.method) {
       'POST' when checkIn != null => _checkIn(user, checkIn, call),
       'POST' when checkOut != null => _checkOut(user, checkOut, call),
       'POST' when undo != null => _undoCheckOut(user, undo, call),
+      'POST' when cancel != null => _cancelOrder(user, cancel, call),
+      'POST' when noShow != null => _noShow(user, noShow, call),
       'POST' when notice != null => _readNotification(user, notice, call),
       'GET' when detail != null => _orderDetail(user, detail),
       'GET' when stays != null => _customerStays(user, stays),
@@ -2726,6 +2756,126 @@ class QaServer extends http.BaseClient {
       },
     );
   }
+
+  // ------------------------------------------------ Huỷ, khách không đến
+
+  _Reply get _staleOrder => _error(
+    409,
+    'VERSION_CONFLICT',
+    'Mục này vừa được người khác sửa. Hãy tải lại trang rồi sửa tiếp.',
+  );
+
+  /// OrderWriter.doCancel. Phần hoàn trên 0 đồng chỉ chép tới chỗ từ chối: app
+  /// không hoàn tiền.
+  _Reply _cancelOrder(QaUser user, int code, QaCall call) {
+    _raceClose();
+    final body = call.body;
+    final (version, reason) = (body['version'], body['reason']);
+    final (refund, retained) = (body['refundAmount'], body['retainedAmount']);
+    final method = body['refundPaymentMethodId'];
+    if (version is! int || version < 0) return _badBody;
+    if (reason is! String || reason.trim().isEmpty || reason.length > 500) {
+      return _badBody;
+    }
+    if (refund is! int || refund < 0) return _badBody;
+    if (retained is! int || retained < 0) return _badBody;
+    if (method != null && (method is! int || method < 1)) return _badBody;
+    return _stay(
+      user,
+      code,
+      'cancel',
+      permCancel,
+      call,
+      {
+        'version': version,
+        'reason': reason,
+        'refundAmount': refund,
+        'retainedAmount': retained,
+        'refundPaymentMethodId': method,
+      },
+      (b) {
+        if (b.status == 'CANCELLED') return null;
+        if (b.version != version) return _staleOrder;
+        if (b.status != 'NEW') {
+          return _invalidStatus(
+            b.status == 'IN_STAY'
+                ? 'Đơn $code đang lưu trú không huỷ được, chỉ trả phòng.'
+                : 'Đơn $code đã ${_closedLabel(b)}, không huỷ được.',
+          );
+        }
+        final collected = b._held;
+        if (refund + retained != collected) {
+          // Số tiền có cả trong câu lẫn details, không xét money.view
+          return _Reply(422, {
+            'code': 'REFUND_MISMATCH',
+            'message':
+                'Số hoàn ($refund) cộng số giữ lại ($retained) phải bằng số '
+                'đã thu $collected đồng.',
+            'details': {'collected': collected},
+          });
+        }
+        if (refund > 0) {
+          if (!user.permissions.contains(permRefund)) {
+            return _error(
+              403,
+              'FORBIDDEN',
+              'Bạn không có quyền hoàn tiền. Chọn hoàn 0 đồng hoặc nhờ người '
+                  'có quyền.',
+            );
+          }
+          throw UnimplementedError('Máy chủ giả không hoàn tiền.');
+        }
+        _close(b, 'CANCELLED', reason.trim(), retained);
+        _stayed(b, 'cancel', user.username, 'BOOKING_CANCELLED', {
+          'checkInAt': qaInstant(b.checkIn),
+          'checkOutAt': qaInstant(b.checkOut),
+        });
+        return null;
+      },
+    );
+  }
+
+  /// OrderWriter.doNoShow: giờ của máy chủ, giữ lại hết, không sinh thông báo.
+  _Reply _noShow(QaUser user, int code, QaCall call) {
+    _raceClose();
+    final version = call.body['version'];
+    if (version is! int || version < 0) return _badBody;
+    return _stay(user, code, 'no-show', permCancel, call, {'version': version}, (
+      b,
+    ) {
+      if (b.status == 'NO_SHOW') return null;
+      if (b.version != version) return _staleOrder;
+      if (b.status != 'NEW') {
+        return _invalidStatus(
+          'Đơn $code '
+          '${b.status == 'IN_STAY' ? 'đang lưu trú' : 'đã ${_closedLabel(b)}'}, '
+          'chỉ đơn Mới mới báo khách không đến được.',
+        );
+      }
+      if (wallClock().isBefore(b.checkIn)) {
+        final at = b.checkIn
+            .toUtc()
+            .add(const Duration(hours: 7))
+            .toIso8601String();
+        final day = at.substring(0, 10).split('-').reversed.join('/');
+        return _conflict(
+          'NO_SHOW_TOO_EARLY',
+          'Đơn $code chưa tới giờ nhận phòng ${at.substring(11, 16)} $day, '
+              'chưa báo khách không đến được.',
+          {'checkInAt': qaInstant(b.checkIn)},
+        );
+      }
+      _close(b, 'NO_SHOW', 'Khách không đến', max(0, b._held));
+      _stayed(b, 'no-show', user.username, null, const {});
+      return null;
+    });
+  }
+
+  void _close(QaBooking b, String status, String reason, int retained) => b
+    ..status = status
+    ..cancelReason = reason
+    ..retained = retained
+    ..version += 1;
 
   /// Quyền, khoá, đơn, rồi [action]: trả lỗi khi từ chối, null khi đơn đã ở
   /// trạng thái đích. Kết quả lưu theo khoá là bản đủ, lọc theo quyền lúc trả.

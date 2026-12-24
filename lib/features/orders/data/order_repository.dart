@@ -74,7 +74,7 @@ abstract interface class OrderRepository {
   /// Nội dung một ảnh bill.
   Future<Uint8List> bill(String fileId);
 
-  // Ba lệnh ghi. Không trả đơn: gửi lại cùng khoá thì máy chủ trả bản cũ, nên
+  // Các lệnh ghi. Không trả đơn: gửi lại cùng khoá thì máy chủ trả bản cũ, nên
   // luôn phải tải lại chi tiết.
 
   Future<void> checkIn(int code, {required String idempotencyKey});
@@ -88,6 +88,22 @@ abstract interface class OrderRepository {
     required int version,
     required String reason,
     required bool confirm,
+    required String idempotencyKey,
+  });
+
+  /// Huỷ đơn không giữ tiền của khách. Đơn đang giữ tiền thì máy chủ từ chối
+  /// `REFUND_MISMATCH`: app không quyết hoàn hay giữ lại thay người bấm.
+  Future<void> cancel(
+    int code, {
+    required int version,
+    required String reason,
+    required String idempotencyKey,
+  });
+
+  /// Khách không đến. Tiền đang giữ thì máy chủ giữ lại hết.
+  Future<void> noShow(
+    int code, {
+    required int version,
     required String idempotencyKey,
   });
 }
@@ -180,6 +196,26 @@ class HttpOrderRepository implements OrderRepository {
     'reason': reason,
     if (confirm) 'confirm': true,
   });
+
+  @override
+  Future<void> cancel(
+    int code, {
+    required int version,
+    required String reason,
+    required String idempotencyKey,
+  }) => _stay(code, 'cancel', idempotencyKey, {
+    'version': version,
+    'reason': reason,
+    'refundAmount': 0,
+    'retainedAmount': 0,
+  });
+
+  @override
+  Future<void> noShow(
+    int code, {
+    required int version,
+    required String idempotencyKey,
+  }) => _stay(code, 'no-show', idempotencyKey, {'version': version});
 
   Future<void> _stay(
     int code,

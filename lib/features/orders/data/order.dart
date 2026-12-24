@@ -47,7 +47,7 @@ enum OrderStatus {
   }
 }
 
-/// Các số tiền của đơn, đồng. Máy chủ tính, app không tự cộng trừ.
+/// Các số tiền của đơn, đồng. Máy chủ tính, app chỉ tự trừ ở [held].
 class OrderMoney {
   const OrderMoney({
     required this.roomCharge,
@@ -75,6 +75,9 @@ class OrderMoney {
 
   /// Âm là còn phải hoàn khách.
   final int balance;
+
+  /// Tiền của khách đang giữ. Khác với [paid] khi đã hoàn một phần.
+  int get held => paid - refunded;
 }
 
 /// Một đơn trong danh sách.
@@ -387,7 +390,7 @@ class OrderDetail {
 
   final OrderSummary summary;
 
-  /// Gửi kèm khi hoàn tác trả phòng.
+  /// Gửi kèm khi hoàn tác trả phòng, huỷ, báo khách không đến.
   final int version;
   final int guestCount;
 

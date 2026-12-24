@@ -38,6 +38,20 @@ enum StayAction {
     'stay.undo_check_out',
     OrderStatus.completed,
     OrderStatus.inStay,
+  ),
+  cancel(
+    'Huỷ đơn',
+    Icons.cancel_outlined,
+    'booking.cancel',
+    OrderStatus.isNew,
+    OrderStatus.cancelled,
+  ),
+  noShow(
+    'Khách không đến',
+    Icons.person_off_outlined,
+    'booking.cancel',
+    OrderStatus.isNew,
+    OrderStatus.noShow,
   );
 
   const StayAction(
@@ -54,18 +68,32 @@ enum StayAction {
   final OrderStatus from;
   final OrderStatus target;
 
-  /// Lệnh bấm được ở trạng thái của [order], null khi không có. Mỗi trạng thái
-  /// có nhiều nhất một lệnh.
-  static StayAction? of(OrderSummary order, Set<String> permissions) => values
-      .where(
-        (a) => a.from == order.status && permissions.contains(a.permission),
-      )
-      .firstOrNull;
+  /// Các lệnh có nút ở trạng thái của [order].
+  static List<StayAction> of(
+    OrderSummary order,
+    Set<String> permissions,
+    DateTime now,
+  ) => [
+    for (final a in values)
+      if (a.from == order.status &&
+          permissions.contains(a.permission) &&
+          (a != noShow || !_farFromCheckIn(order, now)))
+        a,
+  ];
+
+  /// Chỉ để đơn của những ngày sau đỡ rối. Máy chủ mới quyết đã tới giờ nhận
+  /// hay chưa; chừa một ngày để đồng hồ máy chạy chậm không giấu mất nút.
+  static bool _farFromCheckIn(OrderSummary order, DateTime now) =>
+      order.checkInAt.difference(now) > const Duration(days: 1);
+
+  /// Đóng đơn, không lùi lại được.
+  bool get _closesOrder => this == cancel || this == noShow;
 
   /// Vì sao nút đang khoá, null khi bấm được. Thiếu quyền xem tiền thì không
   /// biết còn lại, để máy chủ quyết.
   String? blockedReason(OrderSummary order) {
     final balance = order.money?.balance ?? 0;
+    final held = order.money?.held ?? 0;
     return switch (this) {
       checkIn when order.unassigned =>
         'Đơn chưa xếp phòng. Xếp phòng trên web rồi mới nhận phòng.',
@@ -74,14 +102,17 @@ enum StayAction {
       checkOut when balance < 0 =>
         'Còn phải hoàn ${formatDong(-balance)} cho khách '
             'rồi mới trả phòng được.',
+      cancel when held != 0 => cancelBlockedText(held),
       _ => null,
     };
   }
 
-  String doneText(String roomCode) => switch (this) {
-    checkIn => 'Đã nhận phòng $roomCode',
-    checkOut => 'Đã trả phòng $roomCode',
-    undoCheckOut => 'Đã hoàn tác trả phòng $roomCode',
+  String doneText(OrderSummary order) => switch (this) {
+    checkIn => 'Đã nhận phòng ${order.roomCode}',
+    checkOut => 'Đã trả phòng ${order.roomCode}',
+    undoCheckOut => 'Đã hoàn tác trả phòng ${order.roomCode}',
+    cancel => 'Đã huỷ đơn ${order.code}',
+    noShow => 'Đã ghi Khách không đến cho đơn ${order.code}',
   };
 }
 
@@ -89,7 +120,7 @@ const _orderChangedText = 'Đơn vừa thay đổi. Xem lại đơn trước khi
 const _permissionsChangedText =
     'Quyền của bạn vừa thay đổi. Xem lại đơn rồi bấm lại.';
 
-/// Nút nhận phòng, trả phòng, hoàn tác ở đáy chi tiết đơn.
+/// Nút nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến ở đáy chi tiết đơn.
 ///
 /// Bấm là tải lại đơn và quyền, còn hợp lệ mới mở hộp: hai lệnh nhận, trả không
 /// kèm phiên bản nên máy chủ không tự biết người bấm đang nhìn đơn cũ.
@@ -116,7 +147,8 @@ class StayActions extends StatefulWidget {
 }
 
 class _StayActionsState extends State<StayActions> with WriteDialogHost {
-  bool _busy = false;
+  /// Lệnh đang chạy, từ lúc tải lại đơn tới khi có kết quả.
+  StayAction? _running;
 
   /// Kết quả lần bấm trước. Nằm ngay trên nút, không dùng thanh báo nổi vì nó
   /// che mất nút. Có bản đơn mới hơn thì bỏ.
@@ -169,20 +201,21 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
 
   static bool _differs(OrderDetail a, OrderDetail b) =>
       a.version != b.version ||
-      a.summary.money?.balance != b.summary.money?.balance;
+      a.summary.money?.balance != b.summary.money?.balance ||
+      a.summary.money?.held != b.summary.money?.held;
 
   void _say(String text) => setState(() => _notice = text);
 
   Future<void> _start(StayAction action) async {
-    if (_busy || ModalRoute.isCurrentOf(context) == false) return;
+    if (_running != null || ModalRoute.isCurrentOf(context) == false) return;
     setState(() {
-      _busy = true;
+      _running = action;
       _notice = null;
     });
     try {
       await _run(action);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _running = null);
     }
   }
 
@@ -200,7 +233,7 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
       return _say('Chưa tải lại được đơn. ${c.lastError ?? ''}'.trimRight());
     }
     final order = detail.summary;
-    if (StayAction.of(order, c.permissions) != action ||
+    if (!StayAction.of(order, c.permissions, widget.now()).contains(action) ||
         action.blockedReason(order) != null) {
       return _say(_orderChangedText);
     }
@@ -266,6 +299,35 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
             );
           }),
         ),
+        StayAction.cancel => CancelOrderDialog(
+          detail: detail,
+          facilityName: facilityName,
+          send: (text, key) => reply(write, () {
+            reason = text;
+            return repository.cancel(
+              code,
+              version: detail.version,
+              reason: text,
+              idempotencyKey: key,
+            );
+          }),
+        ),
+        StayAction.noShow => NoShowDialog(
+          detail: detail,
+          facilityName: facilityName,
+          now: widget.now(),
+          send: (key) async {
+            if (!writeSent) await _checkBeforeNoShow(c, detail);
+            return reply(
+              write,
+              () => repository.noShow(
+                code,
+                version: detail.version,
+                idempotencyKey: key,
+              ),
+            );
+          },
+        ),
       },
     );
     if (outcome.reply?.confirmText case final text?
@@ -330,16 +392,43 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
       after == null
           ? 'Máy chủ đã nhận lệnh ${action.label}. Chưa tải lại được đơn, '
                 'kéo xuống để tải lại.'
+          // Đơn đã huỷ sẵn thì máy chủ vẫn nhận lệnh mà không ghi gì
+          : action == StayAction.cancel &&
+                after.summary.status == OrderStatus.cancelled &&
+                after.cancelReason?.trim() != reason
+          ? 'Đơn đã được huỷ trước đó. Lý do bạn vừa ghi không được lưu.'
+          : action == StayAction.noShow &&
+                after.summary.status == OrderStatus.noShow &&
+                after.summary.money?.held != order.money?.held
+          ? '${action.doneText(after.summary)}. Vừa có thay đổi tiền ngay lúc '
+                'bấm: xem lại mục Tiền và Thanh toán.'
           : after.summary.status == action.target
           ? after.summary.roomCode == order.roomCode
-                ? action.doneText(order.roomCode)
+                ? action.doneText(order)
                 // Đơn đổi phòng giữa lúc xem và lúc bấm
-                : '${action.doneText(after.summary.roomCode)}. '
+                : '${action.doneText(after.summary)}. '
                       'Phòng đã đổi, lúc bấm là ${order.roomCode}.'
           // Gửi lại cùng khoá thì máy chủ trả kết quả cũ, trong lúc đó người
           // khác có thể đã đổi đơn
           : 'Máy chủ đã nhận lệnh ${action.label}, nhưng đơn vừa đổi tiếp. '
                 'Xem lại trạng thái đơn.',
+    );
+  }
+
+  /// Thu tiền không đổi phiên bản đơn, nên máy chủ không biết số giữ lại đã khác
+  /// số vừa nêu trong hộp. Đơn đổi thì [_onLoaded] gỡ hộp.
+  Future<void> _checkBeforeNoShow(
+    OrderDetailController c,
+    OrderDetail shown,
+  ) async {
+    final fresh = await c.reload();
+    if (fresh != null && mounted && _unchanged(c) && !_differs(fresh, shown)) {
+      return;
+    }
+    throw const ApiException(
+      status: 409,
+      code: 'NOT_SENT',
+      message: 'Chưa tải lại được đơn nên chưa gửi lệnh. Đóng rồi thử lại.',
     );
   }
 
@@ -354,45 +443,48 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
     listenable: widget.controller,
     builder: (context, _) {
       final order = widget.controller.detail?.summary;
-      final action = order == null
-          ? null
-          : StayAction.of(order, widget.user.permissions);
+      final actions = order == null
+          ? const <StayAction>[]
+          : StayAction.of(order, widget.user.permissions, widget.now());
       final notice = _notice;
-      if (action == null && notice == null) return const SizedBox.shrink();
-      final blocked = order == null ? null : action?.blockedReason(order);
+      if (actions.isEmpty && notice == null) return const SizedBox.shrink();
+      final blocked = {for (final a in actions) a: ?a.blockedReason(order!)};
+      final closing = [
+        for (final a in actions)
+          if (a._closesOrder) _button(a, blocked: blocked.containsKey(a)),
+      ];
       return DecoratedBox(
         decoration: const BoxDecoration(
           color: AppColors.surface,
           border: Border(top: BorderSide(color: AppColors.border)),
         ),
         // Màn ngang chữ to: câu dài thì cuộn, nút ở cuối luôn thấy trước
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height / 2,
-          ),
-          child: SingleChildScrollView(
-            reverse: true,
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [
-                if (notice != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      notice,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
+        child: SingleChildScrollView(
+          reverse: true,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              if (notice != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    notice,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                if (blocked != null)
-                  Text(
-                    blocked,
-                    style: const TextStyle(color: AppColors.warningText),
-                  ),
-                if (action != null) _button(action, blocked: blocked != null),
-              ],
-            ),
+                ),
+              for (final text in blocked.values)
+                Text(
+                  text,
+                  style: const TextStyle(color: AppColors.warningText),
+                ),
+              if (closing.isNotEmpty)
+                Wrap(spacing: 8, runSpacing: 8, children: closing),
+              for (final a in actions)
+                if (!a._closesOrder)
+                  _button(a, blocked: blocked.containsKey(a)),
+            ],
           ),
         ),
       );
@@ -400,10 +492,19 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
   );
 
   Widget _button(StayAction action, {required bool blocked}) {
-    final onPressed = _busy || blocked ? null : () => _start(action);
+    final onPressed = _running != null || blocked ? null : () => _start(action);
     final icon = Icon(action.icon);
-    final label = Text(_busy ? 'Đang tải lại đơn…' : action.label);
-    return action == StayAction.undoCheckOut
+    final label = Text(_running == action ? 'Đang tải lại đơn…' : action.label);
+    return action._closesOrder
+        ? OutlinedButton.icon(
+            onPressed: onPressed,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.errorText,
+            ),
+            icon: icon,
+            label: label,
+          )
+        : action == StayAction.undoCheckOut
         ? OutlinedButton.icon(onPressed: onPressed, icon: icon, label: label)
         : FilledButton.icon(onPressed: onPressed, icon: icon, label: label);
   }

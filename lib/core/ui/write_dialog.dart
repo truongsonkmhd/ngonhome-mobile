@@ -18,6 +18,7 @@ class WriteDialog<T extends Object> extends StatefulWidget {
     required this.facilityName,
     required this.content,
     required this.submitLabel,
+    this.closeLabel = 'Huỷ',
     this.validate,
     this.rejectionText,
     this.rejectionAction,
@@ -32,6 +33,9 @@ class WriteDialog<T extends Object> extends StatefulWidget {
   /// Nhận true khi đã gửi ít nhất một lần: phải khoá ô nhập.
   final Widget Function(bool locked) content;
   final String submitLabel;
+
+  /// Nút đóng mà không gửi. Đổi khi việc trong hộp cũng tên là huỷ.
+  final String closeLabel;
 
   /// Gọi trước lần gửi đầu. Trả false thì không gửi.
   final bool Function()? validate;
@@ -141,7 +145,7 @@ class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
         actions: [
           TextButton(
             onPressed: _sending ? null : () => Navigator.of(context).pop(),
-            child: Text(error == null ? 'Huỷ' : 'Đóng'),
+            child: Text(error == null ? widget.closeLabel : 'Đóng'),
           ),
           if (_action case final action?)
             FilledButton(

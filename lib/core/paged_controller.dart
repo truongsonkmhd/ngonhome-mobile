@@ -158,7 +158,8 @@ abstract class PagedController<Q, T>
     _loadingMore = false;
     if (result == null) {
       if (failure is ApiException && failure.status == 403) {
-        // Quyền vừa bị rút: tải lại để bỏ dữ liệu theo luật chung
+        // Quyền vừa bị rút: bỏ ngay, tải lại có lỗi mạng cũng không hiện lại
+        reset();
         await load();
         return;
       }

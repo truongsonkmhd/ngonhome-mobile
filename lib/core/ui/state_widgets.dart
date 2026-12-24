@@ -193,7 +193,8 @@ class NotAllowedMessage extends StatelessWidget {
 class TapCard extends StatelessWidget {
   const TapCard({super.key, required this.onTap, required this.children});
 
-  final VoidCallback onTap;
+  /// Null thì thẻ chỉ để xem.
+  final VoidCallback? onTap;
   final List<Widget> children;
 
   @override
@@ -201,7 +202,7 @@ class TapCard extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 8),
     child: MergeSemantics(
       child: Semantics(
-        button: true,
+        button: onTap != null,
         child: Card(
           semanticContainer: false,
           clipBehavior: Clip.antiAlias,

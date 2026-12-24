@@ -866,14 +866,24 @@ void main() {
               expect(s.start.isBefore(day.slots[i - 1].start), isFalse);
             }
           }
-          bool stillIn(DateTime start) =>
-              late.any((b) => now.isAfter(from) && !now.isAfter(start)) ||
-              holding.any(
-                (b) =>
-                    b.status == 'IN_STAY' &&
-                    b.pastCheckout &&
-                    !b.checkOut.isAfter(start),
-              );
+          bool stillIn(DateTime start) => holding.any(
+            (b) =>
+                b.status == 'IN_STAY' &&
+                // Giờ trả đã qua thật, kể cả khi cờ của máy chủ còn sót
+                (b.pastCheckout
+                    ? !b.checkOut.isAfter(now) && !b.checkOut.isAfter(start)
+                    : b.checkOut.isBefore(now) &&
+                          now.isAfter(from) &&
+                          !now.isAfter(start)) &&
+                // Khách sau đã vào thì khách này chắc đã đi
+                !holding.any(
+                  (n) =>
+                      n.code != b.code &&
+                      {'IN_STAY', 'COMPLETED'}.contains(n.status) &&
+                      !n.checkIn.isBefore(b.checkOut) &&
+                      !n.checkIn.isAfter(start),
+                ),
+          );
           for (final s in day.slots.whereType<FreeSlot>()) {
             expect(s.guestStillIn, stillIn(s.start), reason: reason);
           }

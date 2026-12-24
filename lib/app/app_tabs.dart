@@ -28,6 +28,7 @@ enum AppTab {
   guests('Khách lưu trú', Icons.bed_outlined, Icons.bed),
   customers('Khách hàng', Icons.people_outline, Icons.people),
   overdue('Đơn quá giờ', Icons.timer_off_outlined, Icons.timer_off),
+  reports('Báo cáo', Icons.bar_chart_outlined, Icons.bar_chart),
   alerts('Cảnh báo', Icons.warning_amber_outlined, Icons.warning_amber),
 
   /// Danh sách các màn không đủ chỗ trên thanh dưới.
@@ -62,6 +63,9 @@ List<AppTab> screensFor(Set<String> permissions) => [
       AppTab.overdue,
       AppTab.alerts,
     ],
+  // Như menu web, quản lý nhóm dọn không thấy
+  if (permissions.contains('report.view') && !_isCleaningLead(permissions))
+    AppTab.reports,
 ];
 
 /// Màn 360 dp chữ to chỉ đủ chỗ cho bốn thẻ.

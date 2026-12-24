@@ -14,6 +14,7 @@ const _dirty = 'housekeeping.mark_dirty';
 const _lead = 'housekeeping.view_all_tasks';
 const _view = 'booking.view';
 const _create = 'booking.create';
+const _report = 'report.view';
 
 const _rooms = AppTab.housekeeping;
 const _schedule = AppTab.checkoutSchedule;
@@ -25,6 +26,7 @@ const _alerts = AppTab.alerts;
 const _calendar = AppTab.roomCalendar;
 const _guests = AppTab.guests;
 const _customers = AppTab.customers;
+const _reports = AppTab.reports;
 const _more = AppTab.more;
 
 Future<List<AppTab>> _pumpBar(
@@ -116,6 +118,13 @@ void main() {
       [_calendar],
       _calendar,
     ),
+    ('F009: chỉ xem báo cáo', {_report}, [_reports], _reports),
+    (
+      'F009: quản lý nhóm dọn không thấy báo cáo',
+      {_short, _view, _lead, _report},
+      [_schedule, _calendar],
+      _schedule,
+    ),
   ]) {
     test('$name: thẻ và màn mở đầu', () {
       expect(tabsFor(permissions), tabs);
@@ -152,8 +161,16 @@ void main() {
       _overdue,
       _alerts,
     ]);
+    // Thu ngân: Báo cáo đứng cuối, thanh dưới không đổi
+    expect(overflowFor({...receptionist, _report}), [
+      ...overflowFor(receptionist),
+      _reports,
+    ]);
+    expect(tabsFor({...receptionist, _report}), tabsFor(receptionist));
     for (final permissions in [
       receptionist,
+      {...receptionist, _report},
+      {_report, _view},
       {_view},
       {_short, _view},
       {_short, _clean},

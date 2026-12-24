@@ -6,12 +6,14 @@
 // GuestMessageService, VietQr, RoomProfileService, và DashboardService,
 // AlertService, và OrderReader, OrderModels.forCaller, StayController,
 // BillFileService, và BookingQueryService.calendar, và CustomerService.search,
-// CustomerStayService. Không dùng lại đồ giả của các test khác.
+// CustomerStayService, và ReportOverviewService, ReportService,
+// ReportLedgerService. Không dùng lại đồ giả của các test khác.
 // Không dựng: phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
 // thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
 // Đơn chưa xếp phòng chỉ có ở Tổng quan, Cảnh báo và Lịch phòng.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +30,7 @@ const permAllTasks = 'housekeeping.view_all_tasks';
 const permGuestName = 'housekeeping.view_guest_name';
 const permContact = 'guest.contact_view';
 const permPay = 'payment.create';
+const permReport = 'report.view';
 
 class QaUser {
   QaUser({
@@ -196,6 +199,7 @@ class QaBooking {
     this.imported = false,
     this.pastCheckout = false,
     this.customerId,
+    this.sourceId = 1,
   }) : systemPrice = systemPrice ?? roomCharge,
        checkIn = _seconds(checkIn),
        checkOut = _seconds(checkOut),
@@ -247,6 +251,9 @@ class QaBooking {
 
   /// Hồ sơ [QaCustomer]. Để trống thì đơn không thuộc hồ sơ nào đã dựng.
   final int? customerId;
+
+  /// Nguồn đặt, trong [QaServer.sources].
+  final int sourceId;
 
   /// Hết khoảng occupancy, không tính lúc này.
   DateTime get occupiedUntil => checkOut.add(Duration(minutes: bufferMinutes));
@@ -312,7 +319,9 @@ class QaPayment {
     this.bankRef,
     this.reversesId,
     this.billIds = const [],
-  });
+    this.receivedAt,
+    int? method,
+  }) : method = method ?? (transfer ? 1 : 2);
 
   final int id;
   final int amount;
@@ -323,6 +332,12 @@ class QaPayment {
   final String? bankRef;
   final int? reversesId;
   final List<String> billIds;
+
+  /// Giờ nhận tiền; null là giờ ghi chung của máy chủ giả.
+  final DateTime? receivedAt;
+
+  /// Phương thức, trong [QaServer.methods].
+  final int method;
 }
 
 /// Một dòng order_service_line.
@@ -335,6 +350,7 @@ class QaLine {
     this.note,
     this.reason,
     this.deleted = false,
+    this.serviceDate = '2026-12-23',
   });
 
   final int id;
@@ -344,6 +360,9 @@ class QaLine {
   final String? note;
   final String? reason;
   final bool deleted;
+
+  /// Ngày sử dụng, `yyyy-MM-dd`.
+  final String serviceDate;
 }
 
 /// Một dòng bill_file kèm nội dung.
@@ -613,6 +632,10 @@ class QaServer extends http.BaseClient {
   /// Bảng alert, kể cả dòng đã đóng. Đọc Tổng quan hay Cảnh báo là đồng bộ lại.
   final List<QaAlert> alerts = [];
 
+  /// Nguồn đặt và phương thức thu, theo thứ tự sort_order.
+  List<(int, String)> sources = [(1, 'Nguồn mẫu')];
+  List<(int, String)> methods = [(1, 'Chuyển khoản'), (2, 'Tiền mặt')];
+
   /// Theo thứ tự sort_order.
   List<QaBank> banks = [];
 
@@ -754,6 +777,8 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get quotes => to('/api/quote-message');
   Iterable<QaCall> get photoCalls =>
       calls.where((c) => c.path.startsWith('/api/room-photos/'));
+  Iterable<QaCall> get reports =>
+      calls.where((c) => c.path.startsWith('/api/reports/'));
   Iterable<QaCall> get puts => calls.where((c) => c.method == 'PUT');
 
   /// Mọi lệnh ghi nghiệp vụ, không tính đăng nhập và làm mới.
@@ -998,6 +1023,14 @@ class QaServer extends http.BaseClient {
         return _customerList(user, call);
       case 'GET /api/orders/overdue':
         return _forFacility(user, call, (id) => _overdue(user, id));
+      case 'GET /api/reports/overview':
+        return _reportOverview(user, call);
+      case 'GET /api/reports/collections':
+        return _reportCollections(user, call);
+      case 'GET /api/reports/occupancy':
+        return _reportOccupancy(user, call);
+      case 'GET /api/reports/debts':
+        return _reportDebts(user, call);
       case 'GET /api/service-items':
         return _Reply(200, {'items': serviceItems});
     }
@@ -1810,7 +1843,7 @@ class QaServer extends http.BaseClient {
               'amount': p.amount,
               'paymentMethodId': p.transfer ? 1 : 2,
               'paymentMethodName': p.transfer ? 'Chuyển khoản' : 'Tiền mặt',
-              'receivedAt': at,
+              'receivedAt': instant(p.receivedAt) ?? at,
               'recordedAt': at,
               'recordedBy': 'user:thungan.mau',
               'note': p.note,
@@ -1833,7 +1866,7 @@ class QaServer extends http.BaseClient {
               'quantity': l.quantity,
               'unitPrice': l.unitPrice,
               'lineTotal': l.quantity * l.unitPrice,
-              'serviceDate': '2026-12-23',
+              'serviceDate': l.serviceDate,
               'extraHourFrom': null,
               'extraHourTo': null,
               'note': l.note,
@@ -2997,4 +3030,434 @@ class QaServer extends http.BaseClient {
 
   static bool _isOpen(QaTask t) =>
       t.status == 'PENDING' || t.status == 'IN_PROGRESS';
+
+  // ------------------------------------------------------------- Báo cáo
+
+  /// ReportSupport.range rồi facilityId là @Positive Long. Các API báo cáo chỉ
+  /// xét quyền, không giấu trường nào theo quyền.
+  _Reply _report(
+    QaUser user,
+    QaCall call, {
+    required bool money,
+    required Set<String> also,
+    required Map<String, Object?> Function(_ReportRange range) then,
+  }) {
+    if (!user.permissions.contains(permReport) ||
+        (money && !user.permissions.contains(permMoney))) {
+      return _forbidden;
+    }
+    if (!{'from', 'to', 'facilityId', ...also}.containsAll(call.query.keys)) {
+      throw UnimplementedError('QaServer chưa dựng: ${call.query.keys}');
+    }
+    final days = <String>[];
+    for (final name in ['from', 'to']) {
+      final raw = call.query[name] ?? '';
+      if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(raw) ||
+          qaDay(qaDayStart(raw)) != raw) {
+        return _badRequest;
+      }
+      days.add(raw);
+    }
+    final raw = call.query['facilityId'] ?? '';
+    final facilityId = int.tryParse(raw);
+    if (raw.isNotEmpty && (facilityId == null || facilityId < 1)) {
+      return _badRequest;
+    }
+    final [from, to] = days;
+    if (to.compareTo(from) < 0) {
+      return _invalidParam('Ngày kết thúc phải từ ngày bắt đầu trở đi.');
+    }
+    final range = _ReportRange(from, to, facilityId);
+    if (range.days > 400) {
+      return _invalidParam('Mỗi lần xem tối đa 400 ngày.');
+    }
+    return _Reply(200, then(range));
+  }
+
+  List<QaRoom> _roomsIn(int? facilityId) => [
+    for (final f in _sortedFacilities)
+      if (facilityId == null || f['id'] == facilityId)
+        for (final r in rooms)
+          if (r.facilityId == f['id']) r,
+  ];
+
+  List<Map<String, Object?>> get _sortedFacilities =>
+      [...facilities]..sort((a, b) {
+        final by = (a['sortOrder']! as int).compareTo(b['sortOrder']! as int);
+        return by != 0 ? by : (a['id']! as int).compareTo(b['id']! as int);
+      });
+
+  /// Giây của [giờ nhận, giờ trả) nằm trong [start, end), không tính giờ dọn.
+  static int _soldSeconds(QaBooking b, DateTime start, DateTime end) {
+    if (b._closed || b.unassigned) return 0;
+    final from = b.checkIn.isAfter(start) ? b.checkIn : start;
+    final to = b.checkOut.isBefore(end) ? b.checkOut : end;
+    return to.isAfter(from) ? to.difference(from).inSeconds : 0;
+  }
+
+  /// Phép chia HALF_UP của số không âm; mẫu bằng 0 thì 0.
+  static int _halfUp(int a, int b) => b == 0 ? 0 : (2 * a + b) ~/ (2 * b);
+
+  /// Giờ nhân 10, làm tròn từ giây.
+  static int _tenthHours(int seconds) => _halfUp(seconds, 360);
+
+  /// Phần trăm nhân 10 của giờ nhân 10 trên số giờ.
+  static int _tenthRate(int tenthHours, int available) =>
+      _halfUp(tenthHours * 100, available);
+
+  /// ReportOverviewService.period và totals.
+  Map<String, Object?> _overviewTotals(_ReportRange r, _Slices? slices) {
+    var room = 0, service = 0, count = 0, cancelled = 0, nights = 0, sold = 0;
+    for (final b in bookings) {
+      final facilityId = this.room(b.roomId).facilityId;
+      if (r.facilityId != null && facilityId != r.facilityId) continue;
+      var money = 0, counted = 0;
+      if (r.contains(qaDay(b.checkIn))) {
+        b._closed ? cancelled++ : counted++;
+      }
+      if (!b._closed) {
+        // Số đêm theo ngày lịch, ít nhất một; phần lẻ dồn vào đêm đầu
+        final first = qaDay(b.checkIn);
+        final n = max(_ReportRange.between(first, qaDay(b.checkOut)), 1);
+        for (var k = 0; k < n; k++) {
+          if (!r.contains(_nextDay(first, k))) continue;
+          nights++;
+          final share =
+              b.roomCharge ~/ n + (k == 0 ? b.roomCharge.remainder(n) : 0);
+          room += share;
+          money += share;
+        }
+        sold += _soldSeconds(b, r.start, r.end);
+      }
+      for (final l in b.lines) {
+        // Kể cả của đơn đã huỷ
+        if (l.deleted || !r.contains(l.serviceDate)) continue;
+        service += l.quantity * l.unitPrice;
+        money += l.quantity * l.unitPrice;
+      }
+      count += counted;
+      slices?.add(facilityId, b.sourceId, money, counted);
+    }
+    final size = _roomsIn(r.facilityId).length;
+    final available = size * r.days * 24;
+    return {
+      'revenue': room + service,
+      'roomRevenue': room,
+      'serviceRevenue': service,
+      'orderCount': count,
+      'cancelledCount': cancelled,
+      'cancelRate': _halfUp(cancelled * 1000, count + cancelled) / 10,
+      'soldHours': _tenthHours(sold) / 10,
+      'availableHours': available,
+      'occupancyRate': _tenthRate(_tenthHours(sold), available) / 10,
+      'avgPerOrder': _halfUp(room, count),
+      'revenuePerRoomDay': _halfUp(room, size * r.days),
+      'nightsSold': nights,
+      'avgPerNight': _halfUp(room, nights),
+    };
+  }
+
+  /// ReportOverviewService.overview.
+  _Reply _reportOverview(QaUser user, QaCall call) {
+    final compare = call.query['compare'] ?? 'PREVIOUS';
+    return _report(
+      user,
+      call,
+      money: true,
+      also: const {'compare'},
+      then: (r) {
+        final back = switch (compare) {
+          'WEEK' => 7,
+          'PREVIOUS' => r.days,
+          _ => throw UnimplementedError('QaServer chưa dựng: $compare'),
+        };
+        final before = _ReportRange(
+          _nextDay(r.from, -back),
+          _nextDay(r.to, -back),
+          r.facilityId,
+        );
+        final slices = _Slices();
+        return {
+          'from': r.from,
+          'to': r.to,
+          'previousFrom': before.from,
+          'previousTo': before.to,
+          'current': _overviewTotals(r, slices),
+          'previous': _overviewTotals(before, null),
+          'days': [
+            for (var i = 0; i < r.days; i++)
+              if (_nextDay(r.from, i) case final day)
+                () {
+                  final t = _overviewTotals(
+                    _ReportRange(day, day, r.facilityId),
+                    null,
+                  );
+                  return {
+                    'date': day,
+                    'revenue': t['revenue'],
+                    'orderCount': t['orderCount'],
+                    'occupancyRate': t['occupancyRate'],
+                  };
+                }(),
+          ],
+          'bySource': slices.top(slices.bySource, sources),
+          'byFacility': slices.top(slices.byFacility, [
+            for (final f in _sortedFacilities)
+              (f['id']! as int, f['name']! as String),
+          ]),
+          'byFacilitySource': [
+            for (final f in _sortedFacilities)
+              for (final (id, _) in sources)
+                if (slices.cells[(f['id'], id)] case final money?
+                    when money > 0)
+                  {'facilityId': f['id'], 'sourceId': id, 'revenue': money},
+          ],
+        };
+      },
+    );
+  }
+
+  /// ReportService.collections: sổ thu theo ngày nhận tiền.
+  _Reply _reportCollections(QaUser user, QaCall call) {
+    final group = call.query['groupBy'] ?? 'DAY';
+    if (!const {'DAY', 'FACILITY', 'SOURCE', 'METHOD'}.contains(group)) {
+      throw UnimplementedError('QaServer chưa dựng: $group');
+    }
+    return _report(
+      user,
+      call,
+      money: true,
+      also: const {'groupBy'},
+      then: (r) {
+        final groups = <String, List<QaPayment>>{};
+        for (final b in bookings) {
+          final facilityId = room(b.roomId).facilityId;
+          if (r.facilityId != null && facilityId != r.facilityId) continue;
+          for (final p in b.payments) {
+            final day = qaDay(p.receivedAt ?? _recorded);
+            if (!r.contains(day)) continue;
+            final key = switch (group) {
+              'DAY' => day,
+              'FACILITY' => '$facilityId',
+              'SOURCE' => '${b.sourceId}',
+              _ => '${p.method}',
+            };
+            (groups[key] ??= []).add(p);
+          }
+        }
+        // Thứ tự và tên của từng nhóm
+        final names = switch (group) {
+          'DAY' => [
+            for (final day in groups.keys.toList()..sort())
+              (day, day.split('-').reversed.join('/')),
+          ],
+          'FACILITY' => [
+            for (final f in _sortedFacilities)
+              ('${f['id']}', f['name']! as String),
+          ],
+          'SOURCE' => [for (final (id, name) in sources) ('$id', name)],
+          _ => [for (final (id, name) in methods) ('$id', name)],
+        };
+        Map<String, Object?> row(String key, String label, List<QaPayment> l) {
+          int sum(String kind) => l
+              .where((p) => p.kind == kind)
+              .fold(0, (sum, p) => sum + p.amount);
+          return {
+            'key': key,
+            'label': label,
+            'received': sum('PAYMENT'),
+            'refunded': -sum('REFUND'),
+            'reversed': -sum('REVERSAL'),
+            'net': l.fold<int>(0, (sum, p) => sum + p.amount),
+            'paymentCount': l.where((p) => p.kind == 'PAYMENT').length,
+          };
+        }
+
+        return {
+          'from': r.from,
+          'to': r.to,
+          'groupBy': group,
+          'rows': [
+            for (final (key, label) in names)
+              if (groups[key] case final list?) row(key, label, list),
+          ],
+          'total': row('total', 'Tổng', [...groups.values.expand((l) => l)]),
+        };
+      },
+    );
+  }
+
+  /// ReportService.occupancy: làm tròn giờ từng phòng rồi mới cộng.
+  _Reply _reportOccupancy(QaUser user, QaCall call) => _report(
+    user,
+    call,
+    money: false,
+    also: const {},
+    then: (r) {
+      final period = r.days * 24;
+      final list = _roomsIn(r.facilityId);
+      final sold = {
+        for (final place in list)
+          place.id: _tenthHours(
+            bookings
+                .where((b) => b.roomId == place.id)
+                .fold(0, (sum, b) => sum + _soldSeconds(b, r.start, r.end)),
+          ),
+      };
+      String name(int id) =>
+          facilities.singleWhere((f) => f['id'] == id)['name']! as String;
+      Map<String, Object?> sum(int id, String name, List<QaRoom> places) {
+        final hours = places.fold(0, (sum, p) => sum + sold[p.id]!);
+        final available = period * places.length;
+        return {
+          'facilityId': id,
+          'facilityName': name,
+          'roomCount': places.length,
+          'soldHours': hours / 10,
+          'availableHours': available,
+          'rate': _tenthRate(hours, available) / 10,
+        };
+      }
+
+      return {
+        'from': r.from,
+        'to': r.to,
+        'periodHours': period,
+        'facilities': [
+          for (final id in {for (final place in list) place.facilityId})
+            sum(id, name(id), [
+              for (final place in list)
+                if (place.facilityId == id) place,
+            ]),
+        ],
+        'rooms': [
+          for (final place in list)
+            {
+              'roomId': place.id,
+              'roomCode': place.code,
+              'facilityId': place.facilityId,
+              'facilityName': name(place.facilityId),
+              'soldHours': sold[place.id]! / 10,
+              'availableHours': period,
+              'rate': _tenthRate(sold[place.id]!, period) / 10,
+              'orderCount': bookings
+                  .where(
+                    (b) =>
+                        b.roomId == place.id &&
+                        _soldSeconds(b, r.start, r.end) > 0,
+                  )
+                  .length,
+            },
+        ],
+        'total': sum(0, 'Tổng', list),
+      };
+    },
+  );
+
+  /// Trần số đơn của ReportLedgerService.debts.
+  int debtLimit = 1000;
+
+  /// ReportLedgerService.debts. Không xét booking.view, đúng như máy chủ.
+  _Reply _reportDebts(QaUser user, QaCall call) => _report(
+    user,
+    call,
+    money: true,
+    also: const {'dateType'},
+    then: (r) {
+      final byCheckIn = call.query['dateType'] == 'CHECK_IN';
+      final owing =
+          [
+            for (final b in bookings)
+              if (!b._closed &&
+                  b.balance > 0 &&
+                  r.contains(qaDay(byCheckIn ? b.checkIn : b.checkOut)) &&
+                  (r.facilityId == null ||
+                      room(b.roomId).facilityId == r.facilityId))
+                b,
+          ]..sort((a, b) {
+            final by = a.checkOut.compareTo(b.checkOut);
+            return by != 0 ? by : a.code.compareTo(b.code);
+          });
+      int paid(QaBooking b) => b._money['paid']! - b._money['refunded']!;
+      return {
+        'rows': [
+          for (final b in owing.take(debtLimit))
+            {
+              'orderCode': '${b.code}',
+              'guestName': b.guestName,
+              'facilityName': facilities.singleWhere(
+                (f) => f['id'] == room(b.roomId).facilityId,
+              )['name'],
+              'roomCode': room(b.roomId).code,
+              'status': b.status,
+              'sourceName': sources.singleWhere((s) => s.$1 == b.sourceId).$2,
+              'checkInAt': qaInstant(b.checkIn),
+              'checkOutAt': qaInstant(b.checkOut),
+              'orderTotal': b._money['orderTotal'],
+              'paid': paid(b),
+              'balance': b.balance,
+            },
+        ],
+        'totals': {
+          'count': owing.length,
+          'orderTotal': owing.fold(
+            0,
+            (sum, b) => sum + b._money['orderTotal']!,
+          ),
+          'paid': owing.fold(0, (sum, b) => sum + paid(b)),
+          'balance': owing.fold(0, (sum, b) => sum + b.balance),
+        },
+        'truncated': owing.length > debtLimit,
+      };
+    },
+  );
+}
+
+/// ReportSupport.Range: hai đầu là ngày Việt Nam, tính cả hai.
+class _ReportRange {
+  _ReportRange(this.from, this.to, this.facilityId);
+
+  final String from;
+  final String to;
+  final int? facilityId;
+
+  DateTime get start => qaDayStart(from);
+  DateTime get end => qaDayStart(_nextDay(to));
+  int get days => between(from, to) + 1;
+
+  bool contains(String day) =>
+      day.compareTo(from) >= 0 && day.compareTo(to) <= 0;
+
+  /// Số ngày từ [a] tới [b].
+  static int between(String a, String b) =>
+      qaDayStart(b).difference(qaDayStart(a)).inDays;
+}
+
+/// Doanh thu và số đơn gom theo nguồn, theo cơ sở.
+class _Slices {
+  final bySource = <int, (int, int)>{};
+  final byFacility = <int, (int, int)>{};
+  final cells = <(Object?, int), int>{};
+
+  void add(int facilityId, int sourceId, int money, int count) {
+    for (final (map, id) in [(bySource, sourceId), (byFacility, facilityId)]) {
+      final (m, c) = map[id] ?? (0, 0);
+      map[id] = (m + money, c + count);
+    }
+    cells[(facilityId, sourceId)] =
+        (cells[(facilityId, sourceId)] ?? 0) + money;
+  }
+
+  /// Chỉ dòng có doanh thu, nhiều nhất trước, bằng nhau thì theo thứ tự cài đặt.
+  List<Object?> top(Map<int, (int, int)> map, List<(int, String)> names) {
+    final rows = [
+      for (final (i, (id, name)) in names.indexed)
+        if (map[id] case (final money, final count) when money > 0)
+          (i, id, name, money, count),
+    ]..sort((a, b) => b.$4 != a.$4 ? b.$4.compareTo(a.$4) : a.$1 - b.$1);
+    return [
+      for (final (_, id, name, money, count) in rows)
+        {'id': id, 'name': name, 'revenue': money, 'orderCount': count},
+    ];
+  }
 }

@@ -43,8 +43,10 @@ class SessionController extends ChangeNotifier implements SessionTokens {
   /// Tăng mỗi lần nhận cặp token mới, để lần làm mới cũ không ghi đè.
   int _tokenVersion = 0;
 
-  /// Tăng mỗi lần hỏi người dùng, để câu trả lời cũ về muộn không ghi đè.
+  /// Số thứ tự lần hỏi người dùng, và số của câu trả lời mới nhất đã nhận: câu
+  /// cũ về muộn không ghi đè.
   int _userRequest = 0;
+  int _userApplied = 0;
 
   Future<void>? _starting;
   Future<void>? _loggingIn;
@@ -268,7 +270,8 @@ class SessionController extends ChangeNotifier implements SessionTokens {
 
   Future<void> _loadUser() async {
     final epoch = _epoch;
-    _userRequest++;
+    // Mọi lần hỏi trước đó đều đã cũ
+    _userApplied = ++_userRequest;
     final CurrentUser me;
     try {
       me = await _auth.me();
@@ -300,10 +303,11 @@ class SessionController extends ChangeNotifier implements SessionTokens {
     final request = ++_userRequest;
     final me = await _auth.me();
     if (epoch != _epoch) throw const ApiException.sessionChanged();
-    if (request != _userRequest) {
-      // Đã có lần hỏi mới hơn: không ghi, và chỉ nhận quyền cả hai cùng có
+    if (request < _userApplied) {
+      // Đã nhận câu mới hơn: không ghi, và chỉ nhận quyền cả hai cùng có
       return me.permissions.intersection(_user?.permissions ?? const {});
     }
+    _userApplied = request;
     if (me.mustChangePassword) {
       onPasswordChangeRequired();
       throw const ApiException.sessionChanged();

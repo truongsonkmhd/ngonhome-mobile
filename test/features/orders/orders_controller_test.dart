@@ -138,6 +138,20 @@ void main() {
     expect(c.error, contains('Không có quyền'));
   });
 
+  test(
+    'D10: Xem thêm bị 403 rồi tải lại mất mạng: không giữ dữ liệu',
+    () async {
+      final c = await loaded(60);
+      var calls = 0;
+      repo.beforeList = (_) => throw calls++ == 0 ? _forbidden : _down;
+      final done = c.loadMore();
+      await done;
+      expect(calls, 2);
+      expect(c.items, isNull);
+      expect(c.staleSince, isNull);
+    },
+  );
+
   test('D10: bấm Xem thêm hai lần chỉ gọi một lần', () async {
     final c = await loaded(60);
     repo.lists.clear();

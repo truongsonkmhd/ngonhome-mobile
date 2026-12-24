@@ -172,7 +172,7 @@ RoomDay _roomDay(
   ]..sort(_byStart);
   if (!room.salesSuspended) {
     slots
-      ..addAll(_gaps(slots, staying, from, to))
+      ..addAll(_gaps(slots, staying, from, to, now))
       ..sort(_byStart);
   }
   return RoomDay(
@@ -210,15 +210,23 @@ List<FreeSlot> _gaps(
   List<CalendarOrder> orders,
   DateTime from,
   DateTime to,
+  DateTime now,
 ) {
   final gaps = <FreeSlot>[];
   void add(DateTime start, DateTime end) => gaps.add(
     FreeSlot(
       start,
       end,
-      guestStillIn:
-          busy.any((s) => s is OverrunSlot && !s.end.isAfter(start)) ||
-          orders.any((o) => o.pastCheckout && !o.checkOutAt.isAfter(start)),
+      guestStillIn: [
+        for (final s in busy)
+          if (s is OverrunSlot && !s.end.isAfter(start)) s.order,
+        for (final o in orders)
+          // Được gia hạn thì cờ vẫn còn mà giờ trả lại ở phía trước
+          if (o.pastCheckout &&
+              !o.checkOutAt.isAfter(now) &&
+              !o.checkOutAt.isAfter(start))
+            o,
+      ].any((o) => !_replaced(o, orders, start)),
     ),
   );
   var cursor = from;
@@ -229,6 +237,18 @@ List<FreeSlot> _gaps(
   if (cursor.isBefore(to)) add(cursor, to);
   return gaps;
 }
+
+/// Tới [at] đã có khách khác vào phòng sau [order], nên khách của [order] chắc
+/// đã đi dù đơn chưa đóng.
+bool _replaced(CalendarOrder order, List<CalendarOrder> orders, DateTime at) =>
+    orders.any(
+      (o) =>
+          o != order &&
+          (o.status == OrderStatus.inStay ||
+              o.status == OrderStatus.completed) &&
+          !o.checkInAt.isBefore(order.checkOutAt) &&
+          !o.checkInAt.isAfter(at),
+    );
 
 /// Cùng thứ tự ưu tiên và mốc 30 phút với web.
 String? _issueOf(List<CalendarOrder> orders, DateTime now) {

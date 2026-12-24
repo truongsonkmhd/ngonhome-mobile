@@ -955,6 +955,123 @@ void main() {
     });
   });
 
+  group('F009: báo cáo,', () {
+    const owner = {..._receptionist, 'report.view', 'money.view'};
+    final title = find.widgetWithText(AppBar, 'Báo cáo');
+
+    Future<void> openReports(WidgetTester tester) async {
+      await _tapTab(tester, 'Thêm');
+      await tester.tap(find.widgetWithText(ListTile, 'Báo cáo'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('R15: vào từ Thêm, mở đơn còn nợ, Back từng bước; chỉ GET', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, owner);
+      app.server.requests.clear();
+      await openReports(tester);
+      expect(title, findsOneWidget);
+      expect(find.text('Tổng doanh thu'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Công nợ'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Đơn 900001'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.ensureVisible(find.text('Đơn 900001'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Đơn 900001'));
+      await tester.pumpAndSettle();
+      expect(app.server.to(orderPath(1)), hasLength(1));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(find.text('Đơn 900001'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+      expect(app.server.requests.map((r) => r.method).toSet(), {'GET'});
+    });
+
+    testWidgets('R15: thiếu report.view, hoặc quản lý nhóm dọn: không vào '
+        'được, không gọi', (tester) async {
+      for (final permissions in [
+        {..._receptionist, 'money.view'},
+        {
+          ..._cleaner,
+          'booking.view',
+          'housekeeping.view_all_tasks',
+          'report.view',
+          'money.view',
+        },
+      ]) {
+        final app = await _openAs(tester, permissions);
+        await _sendLink(tester, '/bao-cao');
+        await tester.pumpAndSettle();
+        expect(title, findsNothing);
+        expect(
+          app.server.requests.where((r) => r.url.path.contains('/reports/')),
+          isEmpty,
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('R15: bị rút money.view khi trở lại app: số tiền biến mất', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, owner);
+      await openReports(tester);
+      // Máy chủ thật xét quyền ở mỗi lần gọi
+      app.server.routes[reportPath('overview')] = (_) =>
+          errorResponse(403, 'FORBIDDEN', 'Không có quyền');
+      sendToBackground(tester);
+      bringToFront(tester);
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(find.text('Tổng doanh thu', skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('R16: bị rút booking.view khi phiên còn sống: tải lại chỉ còn '
+        'số tổng', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 3000);
+      addTearDown(tester.view.reset);
+      final app = await _openAs(tester, owner);
+      await openReports(tester);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Công nợ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Khách Mẫu 900001'), findsOneWidget);
+      app.server.routes[FakeServer.me] = (_) => jsonResponse({
+        ...meJson(),
+        'permissions': [...owner.where((p) => p != 'booking.view')],
+      });
+      sendToBackground(tester);
+      bringToFront(tester);
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(find.text('Dư nợ'), findsOneWidget);
+      expect(
+        find.textContaining('Khách Mẫu', skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('R15: đăng xuất thì quên bộ lọc', (tester) async {
+      final app = await _openAs(tester, owner);
+      await openReports(tester);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Doanh thu'));
+      await tester.pumpAndSettle();
+      expect(app.dependencies.reportFilterMemory.read(1), isNotNull);
+      await _tapLogout(tester);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+      expect(app.dependencies.reportFilterMemory.read(1), isNull);
+    });
+  });
+
   testWidgets('F005: đang đăng xuất thì nút quay lại và Back đều bị khoá', (
     tester,
   ) async {
@@ -1219,6 +1336,31 @@ void main() {
       gate.complete();
       await tester.pumpAndSettle();
       expect(app.server.to(customersPath), hasLength(before));
+    });
+
+    testWidgets('K22: đổi từ khoá khi còn đang hỏi quyền thì không gửi từ '
+        'khoá cũ', (tester) async {
+      final app = await _openAs(tester, viewer);
+      await open(tester, 'Khách hàng');
+      final me = app.server.routes[FakeServer.me]!;
+      final gate = Completer<void>();
+      app.server.routes[FakeServer.me] = (r) async {
+        await gate.future;
+        return me(r);
+      };
+      for (final text in ['Từ khoá cũ', 'Từ khoá mới']) {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pump();
+      }
+      gate.complete();
+      await tester.pumpAndSettle();
+      final sent = [
+        for (final r in app.server.to(customersPath))
+          r.url.queryParameters['q'],
+      ];
+      expect(sent, contains('Từ khoá mới'));
+      expect(sent, isNot(contains('Từ khoá cũ')));
     });
 
     testWidgets('K22: quyền khác đổi: danh bạ tải lại rồi thôi, không lặp', (

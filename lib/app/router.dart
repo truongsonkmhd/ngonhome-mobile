@@ -15,6 +15,7 @@ import '../features/orders/ui/orders_page.dart';
 import '../features/orders/ui/overdue_page.dart';
 import '../features/overview/ui/alerts_page.dart';
 import '../features/overview/ui/overview_page.dart';
+import '../features/reports/ui/reports_page.dart';
 import '../features/room_calendar/ui/room_calendar_page.dart';
 import '../features/room_search/ui/room_search_page.dart';
 import 'app_tabs.dart';
@@ -36,6 +37,7 @@ abstract final class AppRoutes {
   static const roomCalendar = '/lich-phong';
   static const guests = '/khach-luu-tru';
   static const customers = '/khach-hang';
+  static const reports = '/bao-cao';
 
   /// Màn mở từ ô số ở Tổng quan, để Back về lại Tổng quan.
   static String fromOverview(AppTab tab) =>
@@ -56,6 +58,7 @@ abstract final class AppRoutes {
     AppTab.roomCalendar => roomCalendar,
     AppTab.guests => guests,
     AppTab.customers => customers,
+    AppTab.reports => reports,
     AppTab.alerts => alerts,
     AppTab.more => more,
   };
@@ -278,6 +281,18 @@ class _TabRoute extends StatelessWidget {
             session: session,
             repository: dependencies.guests,
             onOpenOrder: openOrder,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.reports => ReportsPage(
+            key: key,
+            session: session,
+            repository: dependencies.reports,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.reportFilterMemory,
+            onOpenOrder: screensFor(permissions).contains(AppTab.orders)
+                ? openOrder
+                : null,
             onBack: onBack,
             bottomBar: bottomBar,
           ),

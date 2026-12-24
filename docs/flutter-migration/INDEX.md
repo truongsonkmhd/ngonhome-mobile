@@ -22,18 +22,15 @@
 | [F006](F006.md) | Đặt phòng, chi tiết đơn, Đơn quá giờ; chỉ xem | Lễ tân, chủ | `pages/sales/OrdersPage.tsx`, `OrderDetailDialog.tsx`, `pages/stay/OverduePage.tsx` | implemented | 877 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời D-Q1 đến D-Q5; xem lại các chỗ máy chủ trả thừa ở F006; `/flutter-migrate verify F006` khi có thiết bị |
 | [F007](F007.md) | Lịch phòng một ngày; chỉ xem | Lễ tân, chủ, quản lý nhóm dọn | `pages/sales/RoomMapPage.tsx`, `room-map.ts` | implemented | 948 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời L-Q1 đến L-Q3; `/flutter-migrate verify F007` khi có thiết bị |
 | [F008](F008.md) | Khách hàng, khách lưu trú; chỉ xem | Lễ tân, chủ | `pages/sales/CustomersPage.tsx`, `GuestsPage.tsx`, `pages/reports/CustomerStaysDialog.tsx` | implemented | 1043 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời K-Q1 đến K-Q4, nhất là K-Q1 (máy chủ trả thừa danh bạ); `/flutter-migrate verify F008` khi có thiết bị |
+| [F009](F009.md) | Báo cáo: tổng quan, doanh thu, công suất, công nợ; chỉ xem | Chủ, thu ngân | `pages/reports/*` | implemented | 1127 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời R-Q1 đến R-Q5; so số thật với web cùng kỳ; `/flutter-migrate verify F009` khi có thiết bị |
 
 ## Lộ trình đề xuất
 
-F004 đến F008 đã làm, xem Danh mục.
+F004 đến F009 đã làm, xem Danh mục.
 
 Đề xuất của PM ngày 24/12/2026, chủ chưa chốt. Thứ tự: việc chỉ xem trước, lệnh ghi không đụng tiền sau, ghi tiền sau cùng. Mỗi dòng còn phải lập hồ sơ riêng. "Backend thêm: không" nghĩa là API cần dùng đã có ở bản `c3e4ac6`.
 
-**Đợt 1: chỉ xem**
-
-| ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
-|---|---|---|---|---|---|
-| F009 | Báo cáo cho chủ: tổng quan, doanh thu, công suất, công nợ | `pages/reports/*` | `report.view`, phần tiền thêm `money.view` | Bảng rộng, phải chọn vài số chính; không xuất file | Không |
+**Đợt 1: chỉ xem**. Đã làm hết.
 
 **Đợt 2: ghi, không đụng tiền**
 

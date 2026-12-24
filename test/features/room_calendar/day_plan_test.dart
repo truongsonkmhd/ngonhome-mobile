@@ -191,6 +191,54 @@ void main() {
     );
   });
 
+  test('L6: khách sau đã vào ở thì khoảng sau đó trống thật; mới đặt thì '
+      'chưa', () {
+    for (final past in [true, false]) {
+      for (final (status, after) in [
+        ('COMPLETED', false),
+        ('IN_STAY', false),
+        ('NEW', true),
+      ]) {
+        final day = dayOf([
+          orderJson(
+            1,
+            301,
+            at(23, 2),
+            at(23, 4),
+            status: 'IN_STAY',
+            pastCheckout: past,
+          ),
+          orderJson(2, 301, at(23, 11), at(23, 12), status: status),
+        ]);
+        expect(
+          [
+            for (final s in day.slots)
+              if (s is FreeSlot) s.guestStillIn,
+          ],
+          [false, true, after],
+          reason: '$status, cờ $past',
+        );
+      }
+    }
+  });
+
+  test(
+    'L6: đơn GoHost cũ được gia hạn quá lúc này thì khoảng sau là trống',
+    () {
+      final day = dayOf([
+        orderJson(
+          1,
+          301,
+          at(23, 0),
+          at(23, 12),
+          status: 'IN_STAY',
+          pastCheckout: true,
+        ),
+      ]);
+      expect((day.slots.last as FreeSlot).guestStillIn, isFalse);
+    },
+  );
+
   test('L6: đơn GoHost cũ hết giờ trước 0 giờ vẫn cần xử lý', () {
     final day = dayOf([
       orderJson(

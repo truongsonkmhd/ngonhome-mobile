@@ -9,6 +9,7 @@ import 'package:ngonhome_mobile/app/dependencies.dart';
 import 'package:ngonhome_mobile/core/session/session_controller.dart';
 
 import '../core/support/fake_server.dart';
+import '../features/reports/report_test_support.dart' as reports;
 
 const schedulePath = '/api/checkout-schedule';
 const facilitiesPath = '/api/facilities';
@@ -24,6 +25,7 @@ const customersPath = '/api/customers';
 String historyPath(int id) => '/api/customers/$id/stays';
 const roomCalendarPath = '/api/room-calendar';
 const overduePath = '/api/orders/overdue';
+String reportPath(String name) => '/api/reports/$name';
 
 /// Chi tiết đơn mẫu trong danh sách của người [id].
 String orderPath(int id) => '/api/orders/90000$id';
@@ -233,6 +235,19 @@ class TestApp {
           'notCheckedIn': <Object>[],
         }),
       ),
+      for (final (name, json) in [
+        ('overview', reports.overviewJson()),
+        ('collections', reports.collectionsJson()),
+        ('occupancy', reports.occupancyJson()),
+        (
+          'debts',
+          {
+            ...reports.debtsJson(),
+            'rows': [reports.debtRowJson(900001)],
+          },
+        ),
+      ])
+        reportPath(name): _authed((_, _) => jsonResponse(json)),
       for (final id in [1, 2])
         orderPath(id): _authed(
           (_, _) => jsonResponse({

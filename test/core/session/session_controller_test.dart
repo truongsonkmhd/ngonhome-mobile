@@ -311,6 +311,30 @@ void main() {
       expect(session.user?.permissions, {'a'});
     });
 
+    test(
+      'câu đầu báo mất quyền, câu sau lỗi mạng: vẫn ghi mất quyền',
+      () async {
+        await server.signIn();
+        final first = Completer<http.Response>();
+        server.routes[FakeServer.me] = (_) => first.future;
+        final a = session.reloadPermissions();
+        await settle();
+        final second = Completer<http.Response>();
+        server.routes[FakeServer.me] = (_) => second.future;
+        final b = expectLater(
+          session.reloadPermissions(),
+          _throwsCode('NETWORK_ERROR'),
+        );
+        await settle();
+        first.complete(me([]));
+        expect(await a, isEmpty);
+        expect(session.user?.permissions, isEmpty);
+        second.completeError(const SocketException('mất mạng'));
+        await b;
+        expect(session.user?.permissions, isEmpty);
+      },
+    );
+
     test('đăng xuất trong lúc chờ thì bỏ kết quả', () async {
       await server.signIn();
       final gate = Completer<http.Response>();

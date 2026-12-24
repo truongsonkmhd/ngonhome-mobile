@@ -8,6 +8,7 @@ import '../../overview/ui/live_controller.dart';
 import '../../overview/ui/live_panel.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
+import 'edit_order_page.dart';
 import 'order_detail_page.dart';
 import 'order_widgets.dart';
 import 'stay_actions.dart';
@@ -22,6 +23,7 @@ class OverduePage extends StatelessWidget {
     required this.memory,
     this.now = DateTime.now,
     this.onOpenRooms,
+    this.edit,
     this.onBack,
     this.bottomBar,
   });
@@ -34,6 +36,7 @@ class OverduePage extends StatelessWidget {
   final OverviewFacilityMemory memory;
   final DateTime Function() now;
   final OpenRooms? onOpenRooms;
+  final EditOrderTools? edit;
   final VoidCallback? onBack;
   final Widget? bottomBar;
 
@@ -106,6 +109,7 @@ class OverduePage extends StatelessWidget {
                       code: order.code,
                       now: now,
                       onOpenRooms: onOpenRooms,
+                      edit: edit,
                     ),
                   ),
             ],

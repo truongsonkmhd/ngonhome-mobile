@@ -15,6 +15,7 @@ import '../../checkout_schedule/data/checkout_schedule_repository.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
 import 'bill_viewer.dart';
+import 'edit_order_page.dart';
 import 'order_widgets.dart';
 import 'orders_controller.dart';
 import 'stay_actions.dart';
@@ -31,6 +32,7 @@ void openOrderDetail(
   required int code,
   required DateTime Function() now,
   OpenRooms? onOpenRooms,
+  EditOrderTools? edit,
   bool created = false,
 }) {
   // Chạm đúp chỉ mở một lần
@@ -43,6 +45,7 @@ void openOrderDetail(
       code: code,
       now: now,
       onOpenRooms: onOpenRooms,
+      edit: edit,
       created: created,
     ),
   );
@@ -64,6 +67,7 @@ class OrderDetailPage extends StatelessWidget {
     required this.code,
     this.now = DateTime.now,
     this.onOpenRooms,
+    this.edit,
     this.created = false,
   });
 
@@ -73,6 +77,7 @@ class OrderDetailPage extends StatelessWidget {
   final int code;
   final DateTime Function() now;
   final OpenRooms? onOpenRooms;
+  final EditOrderTools? edit;
   final bool created;
 
   @override
@@ -87,6 +92,7 @@ class OrderDetailPage extends StatelessWidget {
       code: code,
       now: now,
       onOpenRooms: onOpenRooms,
+      edit: edit,
       created: created,
     ),
   );
@@ -101,6 +107,7 @@ class _DetailPanel extends StatefulWidget {
     required this.code,
     required this.now,
     required this.onOpenRooms,
+    required this.edit,
     required this.created,
   });
 
@@ -111,6 +118,7 @@ class _DetailPanel extends StatefulWidget {
   final int code;
   final DateTime Function() now;
   final OpenRooms? onOpenRooms;
+  final EditOrderTools? edit;
   final bool created;
 
   @override
@@ -209,6 +217,8 @@ class _DetailPanelState extends State<_DetailPanel>
                   user: widget.user,
                   now: widget.now,
                   onOpenRooms: widget.onOpenRooms,
+                  session: widget.session,
+                  edit: widget.edit,
                 ),
               ),
             ],

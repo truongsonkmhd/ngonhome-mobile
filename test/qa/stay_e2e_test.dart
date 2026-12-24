@@ -71,7 +71,8 @@ QaServer _server(QaBackend backend, {Set<String> permissions = _full}) =>
           401,
           1,
           checkIn: _ago(0.1),
-          checkOut: _ago(-20),
+          // Luôn là ngày mai, kể cả khi chạy test lúc nửa đêm
+          checkOut: _ago(-24),
           guestName: 'Nguyễn Mẫu Một',
           balance: _debt,
           phone: '0900 000 401',

@@ -274,6 +274,8 @@ void main() {
       expect(find.text('Hãy nhập tên khách'), findsOneWidget);
       expect(find.text('Hãy chọn nguồn khách'), findsOneWidget);
       expect(find.textContaining('chỉ gồm chữ số'), findsOneWidget);
+      await type(tester, 'Số điện thoại', '0900 000');
+      expect(find.textContaining('phải có 8 đến 15 chữ số'), findsOneWidget);
       expect(sent(), isEmpty);
     });
 

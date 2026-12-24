@@ -5,12 +5,14 @@ import '../../../app/app_tabs.dart';
 import '../../../app/theme.dart';
 import '../../../core/api/api_error.dart';
 import '../../../core/format/money.dart';
+import '../../../core/session/session_controller.dart';
 import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/write_dialog_host.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../housekeeping/ui/room_board_filter.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
+import 'edit_order_page.dart';
 import 'orders_controller.dart';
 import 'stay_dialogs.dart';
 
@@ -120,7 +122,7 @@ const _orderChangedText = 'Đơn vừa thay đổi. Xem lại đơn trước khi
 const _permissionsChangedText =
     'Quyền của bạn vừa thay đổi. Xem lại đơn rồi bấm lại.';
 
-/// Nút nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến ở đáy chi tiết đơn.
+/// Nút sửa, nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến ở đáy chi tiết đơn.
 ///
 /// Bấm là tải lại đơn và quyền, còn hợp lệ mới mở hộp: hai lệnh nhận, trả không
 /// kèm phiên bản nên máy chủ không tự biết người bấm đang nhìn đơn cũ.
@@ -132,8 +134,14 @@ class StayActions extends StatefulWidget {
     required this.user,
     required this.now,
     required this.onOpenRooms,
+    required this.session,
+    this.edit,
   });
 
+  final SessionController session;
+
+  /// Null thì không có nút Sửa đơn.
+  final EditOrderTools? edit;
   final OrderDetailController controller;
   final OrderRepository repository;
   final CurrentUser user;
@@ -149,6 +157,9 @@ class StayActions extends StatefulWidget {
 class _StayActionsState extends State<StayActions> with WriteDialogHost {
   /// Lệnh đang chạy, từ lúc tải lại đơn tới khi có kết quả.
   StayAction? _running;
+
+  /// Đang tải lại đơn để sửa, hoặc đang ở màn sửa.
+  bool _editing = false;
 
   /// Kết quả lần bấm trước. Nằm ngay trên nút, không dùng thanh báo nổi vì nó
   /// che mất nút. Có bản đơn mới hơn thì bỏ.
@@ -207,7 +218,7 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
   void _say(String text) => setState(() => _notice = text);
 
   Future<void> _start(StayAction action) async {
-    if (_running != null || ModalRoute.isCurrentOf(context) == false) return;
+    if (_busy || ModalRoute.isCurrentOf(context) == false) return;
     setState(() {
       _running = action;
       _notice = null;
@@ -219,6 +230,71 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
     }
   }
 
+  bool get _busy => _running != null || _editing;
+
+  Future<void> _startEdit(EditOrderTools tools) async {
+    if (_busy || ModalRoute.isCurrentOf(context) == false) return;
+    setState(() {
+      _editing = true;
+      _notice = null;
+    });
+    try {
+      await _edit(tools);
+    } finally {
+      if (mounted) setState(() => _editing = false);
+    }
+  }
+
+  Future<void> _edit(EditOrderTools tools) async {
+    final c = widget.controller;
+    final detail = await _reloaded(c);
+    if (detail == null || !mounted) return;
+    if (!canEditOrder(detail.summary, c.permissions)) {
+      return _say(_orderChangedText);
+    }
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => EditOrderPage(
+          session: widget.session,
+          orders: widget.repository,
+          tools: tools,
+          detail: detail,
+          permissions: c.permissions,
+          facilityName: c.facilityName,
+          now: widget.now,
+          onLateWrite: () {
+            if (mounted) onLateWrite();
+          },
+        ),
+      ),
+    );
+    if (!mounted) return;
+    // Dù không lưu: màn sửa có thể đã thấy bản mới hơn
+    final latest = widget.controller;
+    final after = await latest.reload();
+    if (!mounted || saved != true) return;
+    _say(
+      after == null
+          ? 'Máy chủ đã nhận thay đổi. Chưa tải lại được đơn, '
+                'kéo xuống để tải lại.'
+          : 'Đã lưu thay đổi của đơn ${detail.summary.code}',
+    );
+  }
+
+  /// Tải lại đơn và quyền trước khi mở hộp hay màn. Null thì đã nói vì sao.
+  Future<OrderDetail?> _reloaded(OrderDetailController c) async {
+    final detail = await c.reload();
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return null;
+    if (!_unchanged(c)) {
+      _say(_permissionsChangedText);
+      return null;
+    }
+    if (detail == null) {
+      _say('Chưa tải lại được đơn. ${c.lastError ?? ''}'.trimRight());
+    }
+    return detail;
+  }
+
   /// Vẫn là lần mở màn và bộ quyền lúc [controller] tải đơn.
   bool _unchanged(OrderDetailController controller) =>
       controller == widget.controller &&
@@ -226,12 +302,8 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
 
   Future<void> _run(StayAction action) async {
     final c = widget.controller;
-    final detail = await c.reload();
-    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
-    if (!_unchanged(c)) return _say(_permissionsChangedText);
-    if (detail == null) {
-      return _say('Chưa tải lại được đơn. ${c.lastError ?? ''}'.trimRight());
-    }
+    final detail = await _reloaded(c);
+    if (detail == null || !mounted) return;
     final order = detail.summary;
     if (!StayAction.of(order, c.permissions, widget.now()).contains(action) ||
         action.blockedReason(order) != null) {
@@ -447,9 +519,27 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
           ? const <StayAction>[]
           : StayAction.of(order, widget.user.permissions, widget.now());
       final notice = _notice;
-      if (actions.isEmpty && notice == null) return const SizedBox.shrink();
+      final tools =
+          order != null && canEditOrder(order, widget.user.permissions)
+          ? widget.edit
+          : null;
+      if (actions.isEmpty && tools == null && notice == null) {
+        return const SizedBox.shrink();
+      }
       final blocked = {for (final a in actions) a: ?a.blockedReason(order!)};
-      final closing = [
+      if (blocked.containsKey(StayAction.checkIn) &&
+          tools != null &&
+          widget.user.permissions.contains('money.view')) {
+        blocked[StayAction.checkIn] =
+            'Đơn chưa xếp phòng. Bấm Sửa đơn để xếp phòng rồi mới nhận phòng.';
+      }
+      final small = [
+        if (tools != null)
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _startEdit(tools),
+            icon: const Icon(Icons.edit_outlined),
+            label: Text(_editing ? 'Đang tải lại đơn…' : 'Sửa đơn'),
+          ),
         for (final a in actions)
           if (a._closesOrder) _button(a, blocked: blocked.containsKey(a)),
       ];
@@ -479,8 +569,8 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
                   text,
                   style: const TextStyle(color: AppColors.warningText),
                 ),
-              if (closing.isNotEmpty)
-                Wrap(spacing: 8, runSpacing: 8, children: closing),
+              if (small.isNotEmpty)
+                Wrap(spacing: 8, runSpacing: 8, children: small),
               for (final a in actions)
                 if (!a._closesOrder)
                   _button(a, blocked: blocked.containsKey(a)),
@@ -492,7 +582,7 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
   );
 
   Widget _button(StayAction action, {required bool blocked}) {
-    final onPressed = _running != null || blocked ? null : () => _start(action);
+    final onPressed = _busy || blocked ? null : () => _start(action);
     final icon = Icon(action.icon);
     final label = Text(_running == action ? 'Đang tải lại đơn…' : action.label);
     return action._closesOrder

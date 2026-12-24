@@ -12,6 +12,7 @@ import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/more/more_page.dart';
 import '../features/notifications/ui/notifications_page.dart';
 import '../features/orders/ui/new_order_page.dart';
+import '../features/orders/ui/edit_order_page.dart';
 import '../features/orders/ui/order_detail_page.dart';
 import '../features/orders/ui/orders_page.dart';
 import '../features/orders/ui/overdue_page.dart';
@@ -210,6 +211,7 @@ class _TabRoute extends StatelessWidget {
                 context.go(AppRoutes.from(tab, AppTab.housekeeping));
               }
             : null;
+        late final EditOrderTools editTools;
         void openOrder(
           BuildContext context,
           int code, {
@@ -223,6 +225,12 @@ class _TabRoute extends StatelessWidget {
           code: code,
           now: DateTime.now,
           onOpenRooms: openRooms,
+          edit: editTools,
+        );
+        editTools = (
+          bookings: dependencies.bookings,
+          rooms: dependencies.roomSearch,
+          openOrder: openOrder,
         );
         final origin = this.origin;
         final onBack =
@@ -284,6 +292,7 @@ class _TabRoute extends StatelessWidget {
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.orderFilterMemory,
             onOpenRooms: openRooms,
+            edit: editTools,
             onBack: onBack,
             bottomBar: bottomBar,
           ),
@@ -350,6 +359,7 @@ class _TabRoute extends StatelessWidget {
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.overviewFacilityMemory,
             onOpenRooms: openRooms,
+            edit: editTools,
             onBack: onBack,
             bottomBar: bottomBar,
           ),

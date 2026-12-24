@@ -13,6 +13,7 @@ import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
+import 'edit_order_page.dart';
 import 'order_detail_page.dart';
 import 'order_widgets.dart';
 import 'orders_controller.dart';
@@ -28,6 +29,7 @@ class OrdersPage extends StatelessWidget {
     required this.memory,
     this.now = DateTime.now,
     this.onOpenRooms,
+    this.edit,
     this.onBack,
     this.bottomBar,
   });
@@ -40,6 +42,7 @@ class OrdersPage extends StatelessWidget {
   final OrderFilterMemory memory;
   final DateTime Function() now;
   final OpenRooms? onOpenRooms;
+  final EditOrderTools? edit;
   final VoidCallback? onBack;
   final Widget? bottomBar;
 
@@ -64,6 +67,7 @@ class OrdersPage extends StatelessWidget {
               code: code,
               now: now,
               onOpenRooms: onOpenRooms,
+              edit: edit,
             ),
           )
         : const NotAllowedMessage(

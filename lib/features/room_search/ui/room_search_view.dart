@@ -7,6 +7,7 @@ import '../../../app/theme.dart';
 import '../../../core/time/vietnam_time.dart';
 import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/facility_button.dart';
+import '../../../core/ui/guest_counter.dart';
 import '../../../core/ui/stamp_field.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
@@ -286,32 +287,11 @@ class _SearchForm extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(child: Text('Số khách', style: text.titleSmall)),
-            IconButton(
-              tooltip: 'Bớt khách',
-              onPressed: guests <= RoomSearchForm.minGuests
-                  ? null
-                  : () => controller.setGuests(guests - 1),
-              icon: const Icon(Icons.remove),
-            ),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                '$guests',
-                semanticsLabel: '$guests khách',
-                style: text.titleMedium,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Thêm khách',
-              onPressed: guests >= RoomSearchForm.maxGuests
-                  ? null
-                  : () => controller.setGuests(guests + 1),
-              icon: const Icon(Icons.add),
-            ),
-          ],
+        GuestCounter(
+          guests: guests,
+          min: RoomSearchForm.minGuests,
+          max: RoomSearchForm.maxGuests,
+          onChanged: controller.setGuests,
         ),
         if (controller.showFacilityPicker) ...[
           const SizedBox(height: 8),

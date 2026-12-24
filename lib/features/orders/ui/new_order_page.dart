@@ -20,6 +20,7 @@ import '../../room_search/data/room_search.dart';
 import '../../room_search/ui/room_search_form.dart' show formatStayLength;
 import '../data/booking_repository.dart';
 import 'new_order_dialog.dart';
+import 'order_form_fields.dart';
 
 /// Mở chi tiết đơn từ màn tạo đơn. [created] thì thay luôn màn tạo đơn.
 typedef OpenBookedOrder = void Function(
@@ -106,9 +107,6 @@ class _NewOrderPanel extends StatefulWidget {
 
 class _NewOrderPanelState extends State<_NewOrderPanel>
     with WidgetsBindingObserver, WriteDialogHost {
-  static final _phonePattern = RegExp(r'^[0-9+ .()-]*$');
-  static const _maxCharge = 10000000000;
-
   final _price = LatestLoad<RoomPrice>();
   final _sources = LatestLoad<List<BookingSource>>();
 
@@ -268,38 +266,13 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
     return system != null && _amount != system;
   }
 
-  String? get _guestError => switch (_guest.text.trim().length) {
-    0 => 'Hãy nhập tên khách',
-    > 150 => 'Tên khách tối đa 150 ký tự',
-    _ => null,
-  };
-
-  String? get _phoneError {
-    final phone = _phone.text.trim();
-    if (phone.length > 30) return 'Số điện thoại tối đa 30 ký tự';
-    return _phonePattern.hasMatch(phone)
-        ? null
-        : 'Số điện thoại chỉ gồm chữ số, dấu cách, dấu chấm, dấu +';
-  }
-
-  String? get _noteError =>
-      _note.text.trim().length > 2000 ? 'Ghi chú tối đa 2000 ký tự' : null;
-
+  String? get _guestError => guestNameError(_guest.text);
+  String? get _phoneError => phoneError(_phone.text);
+  String? get _noteError => noteError(_note.text);
   String? get _sourceError => _source == null ? 'Hãy chọn nguồn khách' : null;
-
-  String? get _chargeError => switch (_amount) {
-    null => 'Hãy nhập tiền phòng',
-    > _maxCharge => 'Tiền phòng quá lớn',
-    _ => null,
-  };
-
-  String? get _reasonError {
-    final reason = _reason.text.trim();
-    if (reason.length > 500) return 'Lý do tối đa 500 ký tự';
-    return _overridden && reason.isEmpty
-        ? 'Giá khác giá hệ thống: hãy ghi lý do'
-        : null;
-  }
+  String? get _chargeError => chargeError(_amount);
+  String? get _reasonError =>
+      priceReasonError(_reason.text, required: _overridden);
 
   BookingSource? get _source =>
       _sources.value?.where((s) => s.id == _sourceId).firstOrNull;
@@ -312,11 +285,6 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
       [_guest, _phone, _note, _reason].any((c) => c.text.isNotEmpty) ||
       _canOverride && moneyOf(_charge) != _filledPrice ||
       _unclear.isNotEmpty;
-
-  static String? _orNull(TextEditingController c) {
-    final text = c.text.trim();
-    return text.isEmpty ? null : text;
-  }
 
   void _say(String text) => setState(() => _notice = text);
 
@@ -372,10 +340,10 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
       guestCount: page.query.guestCount,
       sourceId: source.id,
       guestName: _guest.text.trim(),
-      phone: _orNull(_phone),
+      phone: textOrNull(_phone),
       roomCharge: amount,
-      priceReason: amount == seen.amount ? null : _orNull(_reason),
-      note: _orNull(_note),
+      priceReason: amount == seen.amount ? null : textOrNull(_reason),
+      note: textOrNull(_note),
     );
     final unclearKey = _unclear.entries
         .where((e) => e.value == order)
@@ -456,31 +424,15 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
   Future<void> _confirmLeave() async {
     if (AccountScaffold.isLoggingOut(context)) return;
     if (ModalRoute.of(context)?.isCurrent == false) return;
-    final leave = await showDialog<bool>(
-      context: context,
-      useRootNavigator: false,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Bỏ đơn đang nhập?'),
-        content: Text(
-          _unclear.isEmpty
-              ? 'Nội dung đã nhập sẽ mất.'
-              : 'Lần gửi trước chưa rõ kết quả, đơn có thể đã được tạo. '
-                    'Xem ở Đặt phòng trước khi tạo lại.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Ở lại'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Bỏ'),
-          ),
-        ],
-      ),
+    final leave = await confirmDiscard(
+      context,
+      title: 'Bỏ đơn đang nhập?',
+      text: _unclear.isEmpty
+          ? 'Nội dung đã nhập sẽ mất.'
+          : 'Lần gửi trước chưa rõ kết quả, đơn có thể đã được tạo. '
+                'Xem ở Đặt phòng trước khi tạo lại.',
     );
-    if (leave == true && mounted) Navigator.of(context).pop();
+    if (leave && mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -553,14 +505,7 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
                 ),
                 _sourceField(),
                 _text(_note, 'Ghi chú', error: _shown(_noteError), maxLines: 4),
-                if (_notice case final notice?)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      notice,
-                      style: const TextStyle(color: AppColors.warningText),
-                    ),
-                  ),
+                if (_notice case final notice?) FormNotice(notice),
                 FilledButton(
                   onPressed: _canReview ? _review : null,
                   child: Text(_reviewing ? 'Đang kiểm lại giá…' : 'Xem lại'),
@@ -611,12 +556,8 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
   List<Widget> _priceFields() {
     final price = _price.value;
     if (price == null) {
-      final error = _price.error;
       return [
-        if (error == null)
-          const MutedText('Đang tính giá…')
-        else
-          _LoadError(error, onRetry: _price.loading ? null : _loadPrice),
+        FieldLoad(_price, loadingText: 'Đang tính giá…', onRetry: _loadPrice),
       ];
     }
     final system = price.amount;
@@ -660,63 +601,22 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
   Widget _sourceField() {
     final sources = _sources.value;
     if (sources == null) {
-      final error = _sources.error;
-      return error == null
-          ? const MutedText('Đang tải nguồn khách…')
-          : _LoadError(
-              error,
-              onRetry: _sources.loading
-                  ? null
-                  : () => _sources.run(widget.page.repository.sources),
-            );
+      return FieldLoad(
+        _sources,
+        loadingText: 'Đang tải nguồn khách…',
+        onRetry: () => _sources.run(widget.page.repository.sources),
+      );
     }
-    final selected = _source;
-    // Gộp để nút chọn được đọc kèm nhãn và câu lỗi
-    return MergeSemantics(
-      child: InputDecorator(
-        isEmpty: selected == null,
-        decoration: InputDecoration(
-          labelText: 'Nguồn khách',
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 4,
-          ),
-          errorText: _shown(_sourceError),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<int>(
-            value: selected?.id,
-            isExpanded: true,
-            // Tên dài thì xuống dòng trong bảng chọn, cắt bớt ở ô
-            itemHeight: null,
-            selectedItemBuilder: (_) => [
-              for (final s in sources)
-                Container(
-                  constraints: const BoxConstraints(
-                    minHeight: kMinInteractiveDimension,
-                  ),
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    s.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-            items: [
-              for (final s in sources)
-                DropdownMenuItem(value: s.id, child: Text(s.name)),
-            ],
-            onChanged: _reviewing
-                ? null
-                : (id) => setState(() => _sourceId = id),
-          ),
-        ),
-      ),
+    return ChoiceField(
+      label: 'Nguồn khách',
+      options: sources,
+      selected: _source?.id,
+      enabled: !_reviewing,
+      error: _shown(_sourceError),
+      onChanged: (id) => setState(() => _sourceId = id),
     );
   }
 
-  /// Ô nhập thông tin khách: bàn phím không học, không gợi ý lại.
   Widget _text(
     TextEditingController controller,
     String label, {
@@ -724,38 +624,13 @@ class _NewOrderPanelState extends State<_NewOrderPanel>
     TextInputType? keyboard,
     TextCapitalization capitalization = TextCapitalization.sentences,
     int maxLines = 1,
-  }) => TextField(
-    controller: controller,
+  }) => OrderTextField(
+    controller,
+    label,
     enabled: !_reviewing,
-    keyboardType: keyboard,
-    textCapitalization: capitalization,
-    minLines: 1,
+    error: error,
+    keyboard: keyboard,
+    capitalization: capitalization,
     maxLines: maxLines,
-    enableIMEPersonalizedLearning: false,
-    decoration: InputDecoration(
-      labelText: label,
-      errorText: error,
-      errorMaxLines: 3,
-    ),
-  );
-}
-
-class _LoadError extends StatelessWidget {
-  const _LoadError(this.text, {required this.onRetry});
-
-  final String text;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: 8,
-    children: [
-      Semantics(
-        liveRegion: true,
-        child: Text(text, style: const TextStyle(color: AppColors.errorText)),
-      ),
-      OutlinedButton(onPressed: onRetry, child: const Text('Thử lại')),
-    ],
   );
 }

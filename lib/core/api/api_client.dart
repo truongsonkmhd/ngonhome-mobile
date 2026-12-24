@@ -79,6 +79,19 @@ class ApiClient {
     session: _session,
   );
 
+  /// Lệnh sửa một phần. Luật gửi lại như [put].
+  Future<Object?> patch(
+    String path, {
+    required Object body,
+    required String idempotencyKey,
+  }) => _call(
+    'PATCH',
+    path,
+    body: body,
+    idempotencyKey: idempotencyKey,
+    session: _session,
+  );
+
   /// Lệnh xoá, không thân. Luật gửi lại như [put].
   Future<Object?> delete(String path, {required String idempotencyKey}) =>
       _call('DELETE', path, idempotencyKey: idempotencyKey, session: _session);

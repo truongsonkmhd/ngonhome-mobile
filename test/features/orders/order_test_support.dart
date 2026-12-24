@@ -37,6 +37,7 @@ Map<String, Object?> detailJson(int code) => {
   ...summaryJson(code),
   'money': moneyJson(),
   'customerId': 5,
+  'bookingSourceId': 2,
   'customerPhone': '0900000000',
   'guestCount': 2,
   'systemPrice': 950000,

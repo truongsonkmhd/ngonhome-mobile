@@ -26,11 +26,12 @@
 | [F010](F010.md) | Thông báo trong app: danh sách, đánh dấu đã đọc | Mọi người có loại thông báo để xem | `pages/ops/notifications/*` | implemented | 1253 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời TB-Q1 đến TB-Q5; máy chủ bỏ câu còn nợ với người thiếu `money.view`; `/flutter-migrate verify F010` khi có thiết bị |
 | [F012](F012.md) | Nhận phòng, trả phòng, hoàn tác trả phòng | Lễ tân, thu ngân, chủ | `pages/stay/StayActions.tsx` | implemented | 1519 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android, chưa thử backend thật, chưa chạy trên thiết bị | Chủ trả lời N-Q1 đến N-Q5, N-Q7, N-Q8; máy chủ bỏ số tiền trong câu từ chối với người thiếu `money.view`; `/flutter-migrate verify F012` khi có thiết bị và backend |
 | [F013](F013.md) | Khoá phòng, mở khoá phòng | Lễ tân, thu ngân, chủ | `pages/sales/RoomLockDialog.tsx`, `CalendarPage.tsx` | implemented | 1622 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android, chưa thử backend thật, chưa chạy trên thiết bị | Chủ trả lời P-Q1 đến P-Q6, đang làm tạm theo mặc định; `/flutter-migrate verify F013` khi có thiết bị và backend |
-| [F014](F014.md) | Tạo, sửa, huỷ đơn | Lễ tân, thu ngân, chủ | `pages/sales/OrderFormDialog.tsx`, `OrderDetailDialog.tsx` | F014a, F014b implemented; F014c planned | F014a (huỷ đơn, Khách không đến), F014b (tạo đơn): 1820 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa thử backend thật, chưa chạy trên thiết bị | Làm F014c theo hồ sơ; chủ trả lời H-Q1 đến H-Q9, đang làm tạm theo mặc định |
+| [F014](F014.md) | Tạo, sửa, huỷ đơn | Lễ tân, thu ngân, chủ | `pages/sales/OrderFormDialog.tsx`, `OrderDetailDialog.tsx` | implemented | 1936 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa thử backend thật, chưa chạy trên thiết bị | Chủ trả lời H-Q1 đến H-Q10, đang làm tạm theo mặc định; `/flutter-migrate verify F014` khi có thiết bị và backend |
+| [F015](F015.md) | Dịch vụ phát sinh, thu tiền, ảnh bill, thêm giờ | Lễ tân, thu ngân, chủ | `pages/stay/PaymentsSection.tsx`, `lib/stay-api.ts` | planned | Mới có hồ sơ, chưa có mã | Chủ trả lời V-Q1 đến V-Q9, gấp nhất là V-Q2 và V-Q9 (thư viện chọn ảnh); F015a làm được ngay |
 
 ## Lộ trình đề xuất
 
-F004 đến F010, F012, F013, F014a và F014b đã làm, xem Danh mục.
+F004 đến F010, F012, F013 và F014 đã làm, xem Danh mục.
 
 Đề xuất của PM ngày 24/12/2026, chủ chưa chốt. Thứ tự: việc chỉ xem trước, lệnh ghi không đụng tiền sau, ghi tiền sau cùng. Mỗi dòng còn phải lập hồ sơ riêng. "Backend thêm: không" nghĩa là API cần dùng đã có ở bản `c3e4ac6`.
 
@@ -48,8 +49,8 @@ F004 đến F010, F012, F013, F014a và F014b đã làm, xem Danh mục.
 
 | ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
 |---|---|---|---|---|---|
-| [F014](F014.md) | Tạo đơn, sửa đơn, gia hạn, huỷ | `pages/sales/OrderFormDialog.tsx`, `OrdersPage.tsx` | `booking.create`, `booking.update`, `booking.cancel` | Trùng đơn, chốt sai giá; mất mạng giữa chừng phải gửi lại cùng khoá | Không bắt buộc; F014a, F014b đã làm, các chỗ nên sửa ghi ở hồ sơ |
-| F015 | Dịch vụ phát sinh, thu tiền, ảnh bill | `StayController` (`service-lines`), `PaymentController` | `booking_service.manage`, `payment.create` | Cao nhất: thu trùng, bill dùng lại, ảnh bill nằm lại trên máy. Cần quyền camera hoặc thư viện ảnh | Cần kiểm khi lập hồ sơ |
+| [F014](F014.md) | Tạo đơn, sửa đơn, gia hạn, huỷ | `pages/sales/OrderFormDialog.tsx`, `OrdersPage.tsx` | `booking.create`, `booking.update`, `booking.cancel` | Trùng đơn, chốt sai giá; mất mạng giữa chừng phải gửi lại cùng khoá | Không bắt buộc; đã làm, các chỗ nên sửa ghi ở hồ sơ |
+| [F015](F015.md) | Dịch vụ phát sinh, thu tiền, ảnh bill | `StayController` (`service-lines`), `PaymentController` | `booking_service.manage`, `payment.create` | Cao nhất: thu trùng, bill dùng lại, ảnh bill nằm lại trên máy. Cần quyền camera hoặc thư viện ảnh | Không bắt buộc; các chỗ nên sửa ghi ở hồ sơ |
 
 **Không nên lên app**
 

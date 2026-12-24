@@ -24,6 +24,32 @@ typedef NewOrder = ({
   String? note,
 });
 
+/// Các trường đã đổi của một đơn, null là giữ nguyên. So sánh được: gửi lại cùng
+/// khoá chỉ khi giống hệt.
+typedef OrderChanges = ({
+  /// Bản đơn người sửa đang nhìn.
+  int version,
+  int? roomId,
+  DateTime? checkInAt,
+  DateTime? checkOutAt,
+  int? guestCount,
+  int? sourceId,
+  String? guestName,
+
+  /// Gửi là gắn đơn sang hồ sơ khách của số này.
+  String? phone,
+
+  /// Bắt buộc khi đổi phòng, giờ hay số khách: thiếu thì máy chủ tự lấy giá lúc
+  /// ghi.
+  int? roomCharge,
+
+  /// Chỉ có khi [roomCharge] khác giá máy chủ tính.
+  String? priceReason,
+
+  /// Chuỗi rỗng là xoá ghi chú.
+  String? note,
+});
+
 abstract interface class BookingRepository {
   Future<RoomPrice> price({
     required int roomId,
@@ -37,6 +63,13 @@ abstract interface class BookingRepository {
 
   /// Trả mã đơn. Gửi lại cùng khoá thì trả đơn đã tạo lần trước.
   Future<int> create(NewOrder order, {required String idempotencyKey});
+
+  /// Không trả đơn: gửi lại cùng khoá thì máy chủ trả bản cũ, phải tải lại.
+  Future<void> update(
+    int code,
+    OrderChanges changes, {
+    required String idempotencyKey,
+  });
 }
 
 class HttpBookingRepository implements BookingRepository {
@@ -118,4 +151,27 @@ class HttpBookingRepository implements BookingRepository {
     );
     return reply.required<int>('code');
   }
+
+  @override
+  Future<void> update(
+    int code,
+    OrderChanges changes, {
+    required String idempotencyKey,
+  }) => _api.patch(
+    '/api/orders/$code',
+    idempotencyKey: idempotencyKey,
+    body: {
+      'version': changes.version,
+      'roomId': ?changes.roomId,
+      if (changes.checkInAt case final at?) 'checkInAt': _wire(at),
+      if (changes.checkOutAt case final at?) 'checkOutAt': _wire(at),
+      'guestCount': ?changes.guestCount,
+      'bookingSourceId': ?changes.sourceId,
+      'guestName': ?changes.guestName,
+      'phone': ?changes.phone,
+      'roomCharge': ?changes.roomCharge,
+      'priceOverrideReason': ?changes.priceReason,
+      'note': ?changes.note,
+    },
+  );
 }

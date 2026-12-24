@@ -255,6 +255,7 @@ class TestApp {
           (_, _) => jsonResponse({
             ...orderJson(id),
             'customerId': 1,
+            'bookingSourceId': 1,
             'guestCount': 2,
             if (permissions.contains('guest.contact_view'))
               'customerPhone': '0900000000',

@@ -11,7 +11,8 @@
 // NotificationText, và StayService, OrderAccess (nhận, trả, hoàn tác trả
 // phòng), OrderWriter.cancel, noShow, và RoomLockController, RoomLockService
 // (khoá, mở khoá phòng), và PricingController.quote, BookingSourceService.list,
-// OrderWriter.create, OrderService.overlap (tạo một đơn, không kèm khoản thu).
+// OrderWriter.create, OrderService.overlap (tạo một đơn, không kèm khoản thu),
+// và OrderController.update, OrderWriter.update (sửa đơn).
 // Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
@@ -38,6 +39,7 @@ const permContact = 'guest.contact_view';
 const permPay = 'payment.create';
 const permReport = 'report.view';
 const permCreate = 'booking.create';
+const permUpdate = 'booking.update';
 const permPrice = 'price.manage';
 const permCheckIn = 'stay.check_in';
 const permCheckOut = 'stay.check_out';
@@ -242,6 +244,7 @@ class QaBooking {
     this.version = 1,
   }) : actualIn = actualIn == null ? null : _seconds(actualIn),
        systemPrice = systemPrice ?? roomCharge,
+       unpriced = systemPrice == 0,
        checkIn = _seconds(checkIn),
        checkOut = _seconds(checkOut),
        actualOut = status == 'COMPLETED'
@@ -249,14 +252,14 @@ class QaBooking {
            : null;
 
   final int code;
-  final int roomId;
+  int roomId;
   DateTime checkIn;
   DateTime checkOut;
 
   /// NEW, IN_STAY, COMPLETED, CANCELLED hoặc NO_SHOW.
   String status;
   DateTime? actualOut;
-  final String guestName;
+  String guestName;
 
   /// Còn lại, đồng; âm là thu thừa.
   int balance;
@@ -265,8 +268,8 @@ class QaBooking {
   bool unassigned;
 
   /// Số của khách, người thiếu quyền không được nhận.
-  final String? phone;
-  final String? note;
+  String? phone;
+  String? note;
   String? cancelReason;
 
   /// Cột retained_amount, ghi lúc huỷ hoặc báo không đến.
@@ -274,9 +277,12 @@ class QaBooking {
 
   /// booking_group: các đơn cùng một lần đặt.
   final String? groupKey;
-  final int roomCharge;
-  final int systemPrice;
-  final String? priceOverrideReason;
+  int roomCharge;
+  int systemPrice;
+
+  /// price_formula ghi là loại phòng chưa có bảng giá.
+  bool unpriced;
+  String? priceOverrideReason;
   DateTime? actualIn;
 
   /// Tăng một mỗi lần đơn bị ghi.
@@ -294,17 +300,17 @@ class QaBooking {
   final int bufferMinutes;
 
   /// gohost_untouched: đơn nhập từ GoHost, chưa ai sửa giờ hay phòng.
-  final bool imported;
+  bool imported;
 
   /// Cột past_checkout: lúc nhập đã quá ngày trả mà GoHost còn ghi đang ở.
   final bool pastCheckout;
 
   /// Hồ sơ [QaCustomer]. Để trống thì đơn không thuộc hồ sơ nào đã dựng.
-  final int? customerId;
+  int? customerId;
 
   /// Nguồn đặt, trong [QaServer.sources].
-  final int sourceId;
-  final int guestCount;
+  int sourceId;
+  int guestCount;
 
   /// Hết khoảng occupancy, không tính lúc này.
   DateTime get occupiedUntil => checkOut.add(Duration(minutes: bufferMinutes));
@@ -864,6 +870,9 @@ class QaServer extends http.BaseClient {
   final List<QaFoodWrite> foodWrites = [];
   final List<QaStayWrite> stayWrites = [];
   final List<QaCreateWrite> createWrites = [];
+
+  /// Mỗi lần sửa đơn ghi thật, kèm version sau khi ghi.
+  final List<({int code, String by, int version})> updateWrites = [];
   final List<QaLockWrite> lockWrites = [];
 
   /// Bảng notification, thứ tự nào cũng được.
@@ -969,6 +978,8 @@ class QaServer extends http.BaseClient {
       to('/api/orders').where((c) => c.method == 'GET');
   Iterable<QaCall> get createCalls =>
       to('/api/orders').where((c) => c.method == 'POST');
+  Iterable<QaCall> get updateCalls =>
+      orderDetails.where((c) => c.method == 'PATCH');
   Iterable<QaCall> get priceQuotes => to('/api/price-quote');
   Iterable<QaCall> get overdues => to('/api/orders/overdue');
   Iterable<QaCall> get orderDetails =>
@@ -1077,6 +1088,9 @@ class QaServer extends http.BaseClient {
 
   /// Như [beforeClose], cho lệnh tạo đơn: sau lần app đọc lại giá sau cùng.
   void Function()? beforeCreate;
+
+  /// Như [beforeClose], cho lệnh sửa đơn.
+  void Function()? beforeUpdate;
 
   /// Thu ngân thu [amount] trên máy khác. Không đổi version của đơn.
   void collect(int code, int amount) => booking(code).balance -= amount;
@@ -1310,6 +1324,7 @@ class QaServer extends http.BaseClient {
       'POST' when noShow != null => _noShow(user, noShow, call),
       'POST' when notice != null => _readNotification(user, notice, call),
       'GET' when detail != null => _orderDetail(user, detail),
+      'PATCH' when detail != null => _updateOrder(user, detail, call),
       'GET' when stays != null => _customerStays(user, stays),
       'PUT' when status != null => _setStatus(user, status, call),
       'PUT' when food != null => _reportFood(user, food, call),
@@ -3075,6 +3090,378 @@ class QaServer extends http.BaseClient {
     return _Reply(200, _detail(order));
   }
 
+  /// PricingService.requireTimes.
+  _Reply? _requireTimes(DateTime from, DateTime to) => !to.isAfter(from)
+      ? _invalidParam('Giờ trả phải sau giờ nhận.')
+      : to.difference(from).inDays > 31
+      ? _invalidParam('Khoảng thời gian tối đa 31 ngày.')
+      : null;
+
+  /// OrderWriter.lockSellableRoom.
+  _Reply? _requireSellable(int roomId) {
+    final place = rooms.where((r) => r.id == roomId).firstOrNull;
+    if (place == null) return _noRoom;
+    if (rooms.any((bed) => bed.parentId == roomId)) {
+      return _invalid(
+        'Phòng ${place.code} là phòng chứa giường, hãy chọn từng giường.',
+      );
+    }
+    return place.salesSuspended
+        ? _conflict('ROOM_SUSPENDED', 'Phòng ${place.code} đang ngừng bán.', {
+            'roomId': roomId,
+          })
+        : null;
+  }
+
+  /// OrderWriter.requireActiveSource.
+  _Reply? _requireSource(int id) =>
+      !sources.any((s) => s.$1 == id) || inactiveSources.contains(id)
+      ? _error(404, 'NOT_FOUND', 'Không tìm thấy nguồn khách đang dùng.')
+      : null;
+
+  /// HH:mm dd/MM/yyyy giờ Việt Nam.
+  static String _vn(DateTime t) {
+    final v = t.toUtc().add(const Duration(hours: 7)).toIso8601String();
+    final [y, m, d] = v.substring(0, 10).split('-');
+    return '${v.substring(11, 16)} $d/$m/$y';
+  }
+
+  /// RoomLockService.rejectIfLocked. Nửa mở [giờ nhận, giờ trả + phút dọn).
+  _Reply? _rejectIfLocked(
+    int roomId,
+    DateTime from,
+    DateTime to,
+    Duration buffer,
+  ) {
+    final until = to.add(buffer);
+    final locked = [
+      for (final (i, l) in locks.indexed)
+        if (l.roomId == roomId &&
+            !l.deleted &&
+            l.startsAt.isBefore(until) &&
+            from.isBefore(l.endsAt))
+          (id: i + 1, lock: l),
+    ]..sort((a, b) => a.lock.startsAt.compareTo(b.lock.startsAt));
+    if (locked.firstOrNull case (:final id, :final lock)) {
+      final kind = switch (lock.kind) {
+        'MAINTENANCE' => 'Sửa phòng',
+        'GUEST_HOLD' => 'Khách đặt',
+        _ => 'Khác',
+      };
+      return _conflict(
+        'ROOM_LOCKED',
+        'Phòng ${room(roomId).code} đang khoá ($kind) từ '
+            '${_vn(lock.startsAt)} đến ${_vn(lock.endsAt)}.',
+        {'roomId': roomId, 'lockId': id},
+      );
+    }
+    return null;
+  }
+
+  /// OrderWriter.checkOverride: lý do được giữ, hoặc câu từ chối.
+  ({String? reason, _Reply? refused}) _checkOverride(
+    QaUser user, {
+    required int charge,
+    required int system,
+    required bool unpriced,
+    required String? reason,
+    required bool changed,
+  }) {
+    if (charge == system) return (reason: null, refused: null);
+    if (changed && !user.permissions.contains(permOverride)) {
+      return (
+        reason: null,
+        refused: _error(
+          403,
+          'FORBIDDEN',
+          'Bạn không có quyền chốt giá khác giá hệ thống ($system đồng).',
+        ),
+      );
+    }
+    final kept =
+        _blankToNull(reason) ??
+        (unpriced
+            ? 'Chưa có giá hệ thống (loại phòng chưa có bảng giá)'
+            : null);
+    return (
+      reason: kept,
+      refused: kept == null
+          ? _invalid(
+              'Giá chốt $charge đồng khác giá hệ thống $system đồng: '
+              'nhập lý do.',
+            )
+          : null,
+    );
+  }
+
+  /// Ràng buộc booking_order_no_overlap và câu của OrderWriter.overlapOr, bỏ
+  /// qua [self].
+  _Reply? _overlap(
+    int roomId,
+    DateTime from,
+    DateTime to,
+    Duration buffer, {
+    QaBooking? self,
+  }) {
+    final until = to.add(buffer);
+    final hits = [
+      for (final b in bookings)
+        if (b != self &&
+            b.roomId == roomId &&
+            !b._closed &&
+            !b.unassigned &&
+            b.checkIn.isBefore(until) &&
+            from.isBefore(b.occupiedUntil))
+          b,
+    ]..sort(_byCheckIn);
+    final hit = hits.firstOrNull;
+    return hit == null
+        ? null
+        : _conflict(
+            'ORDER_OVERLAP',
+            'Phòng ${room(roomId).code} đã có đơn ${hit.code} từ '
+                '${_vn(hit.checkIn)} đến ${_vn(hit.checkOut)} (tính cả '
+                '${hit.bufferMinutes} phút dọn).',
+            {
+              'orderCode': hit.code,
+              'checkInAt': qaInstant(hit.checkIn),
+              'checkOutAt': qaInstant(hit.checkOut),
+            },
+          );
+  }
+
+  // ---------------------------------------------------------------- Sửa đơn
+
+  /// OrderController.update: quyền, dạng thân (OrderUpdate), khoá chống trùng,
+  /// rồi [_doUpdate]. Không xét money.view hay guest.contact_view.
+  _Reply _updateOrder(QaUser user, int code, QaCall call) {
+    final race = beforeUpdate;
+    beforeUpdate = null;
+    race?.call();
+    if (!user.permissions.contains(permUpdate)) return _forbidden;
+    final body = call.body;
+    const ints = [
+      ...['version', 'roomId', 'guestCount', 'bookingSourceId', 'roomCharge'],
+    ];
+    const texts = ['guestName', 'phone', 'priceOverrideReason', 'note'];
+    const times = ['checkInAt', 'checkOutAt'];
+    if (ints.any((k) => body[k] is! int?) ||
+        texts.any((k) => body[k] is! String?) ||
+        times.any((k) => body[k] != null && _bodyTime(body[k]) == null) ||
+        body['unassigned'] is! bool?) {
+      return _badRequest;
+    }
+    bool within(String key, int min, int max) {
+      final value = body[key] as int?;
+      return value == null || value >= min && value <= max;
+    }
+
+    bool fits(String key, int max) =>
+        ((body[key] as String?)?.length ?? 0) <= max;
+    const big = 1 << 52;
+    if (body['version'] == null ||
+        !within('version', 0, big) ||
+        !within('roomId', 1, big) ||
+        !within('guestCount', 1, 50) ||
+        !within('bookingSourceId', 1, big) ||
+        !within('roomCharge', 0, 10000000000) ||
+        body['guestName'] == '' ||
+        !fits('guestName', 150) ||
+        !fits('phone', 30) ||
+        !RegExp(r'^[0-9+ .()-]*$').hasMatch(body['phone'] as String? ?? '') ||
+        !fits('priceOverrideReason', 500) ||
+        !fits('note', 2000)) {
+      return _badBody;
+    }
+    final reply = _runOnce(user, call, 'PATCH /api/orders/$code', {
+      for (final k in [...ints, ...texts, 'unassigned']) k: body[k],
+      for (final k in times) k: _bodyTime(body[k])?.toIso8601String(),
+    }, () => _doUpdate(user, code, body));
+    return reply.status == 200
+        ? _Reply(200, _forCaller(user, (reply.json! as Map).cast()))
+        : reply;
+  }
+
+  /// OrderWriter.doUpdate, đúng thứ tự kiểm.
+  _Reply _doUpdate(QaUser user, int code, Map<String, Object?> req) {
+    final o = bookings.where((b) => b.code == code).firstOrNull;
+    if (o == null) {
+      return _error(404, 'NOT_FOUND', 'Không tìm thấy đơn $code.');
+    }
+    if (o.version != req['version']) return _staleOrder;
+    final askedRoom = req['roomId'] as int?;
+    final toUnassigned = req['unassigned'] == true;
+    if (toUnassigned && askedRoom != null) {
+      return _invalid('Chọn một trong hai: một phòng, hoặc Phòng chưa xếp.');
+    }
+    final unassigned = toUnassigned || o.unassigned && askedRoom == null;
+    final assigning = o.unassigned && !unassigned;
+    final roomId = askedRoom ?? o.roomId;
+    DateTime time(String key, DateTime old) {
+      final sent = _bodyTime(req[key]);
+      return sent == null ? old : _seconds(sent);
+    }
+
+    final from = time('checkInAt', o.checkIn);
+    final to = time('checkOutAt', o.checkOut);
+    final guests = req['guestCount'] as int? ?? o.guestCount;
+    final sourceId = req['bookingSourceId'] as int? ?? o.sourceId;
+    final name = (req['guestName'] as String?)?.trim() ?? o.guestName;
+    final phone = req['phone'] as String?;
+    final charge = req['roomCharge'] as int?;
+    final timesChanged =
+        !from.isAtSameMomentAs(o.checkIn) || !to.isAtSameMomentAs(o.checkOut);
+    final stayChanged = timesChanged || guests != o.guestCount;
+    final repriced = stayChanged || roomId != o.roomId;
+    final bookingChanged =
+        repriced ||
+        unassigned != o.unassigned ||
+        sourceId != o.sourceId ||
+        name != o.guestName ||
+        phone != null ||
+        charge != null && charge != o.roomCharge;
+    final note = req['note'] == null
+        ? o.note
+        : _blankToNull(req['note']! as String);
+    if (!bookingChanged && note == o.note) return _Reply(200, _detail(o));
+    if (bookingChanged && !o._open) {
+      return _error(
+        409,
+        'ORDER_CLOSED',
+        'Đơn $code đã ${_closedLabel(o)}, chỉ sửa được ghi chú, không sửa '
+            'phòng, giờ, khách hay tiền.',
+      );
+    }
+    if (toUnassigned && !o.unassigned && o.status != 'NEW') {
+      return _invalidStatus(
+        'Đơn $code đã nhận phòng, không chuyển sang Phòng chưa xếp được. '
+        'Chỉ đơn Mới mới chuyển được.',
+      );
+    }
+    if (unassigned && stayChanged) {
+      return _invalid(
+        o.unassigned
+            ? 'Đơn $code đang ở Phòng chưa xếp: đổi sang phòng trống trước rồi '
+                  'mới sửa giờ, số người.'
+            : 'Chuyển sang Phòng chưa xếp giữ nguyên giờ và số người; sửa giờ, '
+                  'số người sau khi xếp phòng.',
+      );
+    }
+    final moving = !unassigned && (roomId != o.roomId || assigning);
+    final occupies = moving || !unassigned && timesChanged;
+    final buffer = Duration(minutes: o.bufferMinutes);
+    final refused =
+        _requireTimes(from, to) ??
+        (moving ? _requireSellable(roomId) : null) ??
+        (occupies ? _rejectIfLocked(roomId, from, to, buffer) : null) ??
+        (sourceId != o.sourceId ? _requireSource(sourceId) : null);
+    if (refused != null) return refused;
+
+    var (system, unpriced) = (o.systemPrice, o.unpriced);
+    var (roomCharge, reason) = (o.roomCharge, o.priceOverrideReason);
+    var keepCharge = false;
+    if (repriced) {
+      final quoted = _priceOf(room(roomId), guests);
+      (system, unpriced) = (quoted ?? 0, quoted == null);
+      keepCharge = assigning && !stayChanged && unpriced;
+      if (keepCharge) {
+        final kept = _checkOverride(
+          user,
+          charge: roomCharge,
+          system: system,
+          unpriced: true,
+          reason: reason,
+          changed: false,
+        );
+        reason = kept.reason;
+      } else {
+        (roomCharge, reason) = (system, null);
+      }
+    }
+    if (charge != null && !(keepCharge && charge == o.roomCharge)) {
+      final override = _checkOverride(
+        user,
+        charge: charge,
+        system: system,
+        unpriced: unpriced,
+        reason: req['priceOverrideReason'] as String?,
+        changed: charge != o.roomCharge || repriced,
+      );
+      if (override.refused case final refused?) return refused;
+      (roomCharge, reason) = (charge, override.reason);
+    }
+    if (occupies) {
+      final hit = _overlap(roomId, from, to, buffer, self: o);
+      if (hit != null) return hit;
+    }
+
+    final before = _detail(o);
+    final (oldRoom, oldIn, oldOut) = (o.roomId, o.checkIn, o.checkOut);
+    final (oldCharge, oldNote) = (o.roomCharge, o.note);
+    if (phone != null) {
+      final id = o.customerId = _attachCustomer(name, _blankToNull(phone));
+      o.phone = customers.firstWhere((c) => c.id == id).phone;
+    }
+    o
+      ..roomId = roomId
+      ..unassigned = unassigned
+      ..checkIn = from
+      ..checkOut = to
+      ..guestCount = guests
+      ..sourceId = sourceId
+      ..guestName = name
+      ..systemPrice = system
+      ..unpriced = unpriced
+      ..priceOverrideReason = reason
+      ..balance += roomCharge - oldCharge
+      ..roomCharge = roomCharge
+      ..note = note
+      ..version += 1;
+    // Trigger booking_order_gohost_touched
+    if (occupies || unassigned != before['unassigned']) o.imported = false;
+    updateWrites.add((code: code, by: user.username, version: o.version));
+
+    void notify(String type, Map<String, String> detail, {int? amount}) =>
+        notifications = [
+          ...notifications,
+          QaNotification(
+            notifications.fold(8000, (m, n) => max(m, n.id)) + 1,
+            type,
+            occurredAt: wallClock(),
+            facilityId: room(roomId).facilityId,
+            orderCode: code,
+            roomCode: room(roomId).code,
+            actor: 'user:${user.username}',
+            guestName: name,
+            guestPhone: o.phone,
+            amount: amount,
+            detail: detail,
+          ),
+        ];
+    if (roomId != oldRoom || timesChanged) {
+      notify('BOOKING_RESCHEDULED', {
+        'oldCheckInAt': qaInstant(oldIn),
+        'oldCheckOutAt': qaInstant(oldOut),
+        'newCheckInAt': qaInstant(from),
+        'newCheckOutAt': qaInstant(to),
+        if (roomId != oldRoom) ...{
+          'oldRoomCode': room(oldRoom).code,
+          'newRoomCode': room(roomId).code,
+        },
+      });
+    }
+    if (roomCharge != oldCharge) {
+      notify('ORDER_PRICE_CHANGED', {
+        'oldRoomCharge': '$oldCharge',
+        'newRoomCharge': '$roomCharge',
+      }, amount: o._money['orderTotal']);
+    }
+    if (o._open && _blankToNull(note) != _blankToNull(oldNote)) {
+      notify('ORDER_NOTE_UPDATED', const {});
+    }
+    return _Reply(200, _detail(o));
+  }
+
   /// CustomerService.attachForOrder: một số điện thoại một hồ sơ.
   int _attachCustomer(String name, String? phone) {
     final old = phone == null
@@ -3483,6 +3870,7 @@ class QaServer extends http.BaseClient {
           (b) =>
               b.roomId == r.id &&
               !b._closed &&
+              !b.unassigned &&
               (overlaps(b.checkIn, b.occupiedUntil) ||
                   backend.guardsContacts &&
                       _overstays(b, now) &&

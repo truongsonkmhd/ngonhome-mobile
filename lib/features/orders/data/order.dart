@@ -323,6 +323,8 @@ class OrderDetail {
   const OrderDetail({
     required this.summary,
     required this.version,
+    required this.roomId,
+    required this.sourceId,
     required this.guestCount,
     this.phone,
     this.roomTypeName,
@@ -345,6 +347,8 @@ class OrderDetail {
     return OrderDetail(
       summary: OrderSummary.fromJson(o, access),
       version: o.required<int>('version'),
+      roomId: o.required<int>('roomId'),
+      sourceId: o.required<int>('bookingSourceId'),
       guestCount: o.required<int>('guestCount'),
       phone: access.contact ? o.optional<String>('customerPhone') : null,
       roomTypeName: o.optional<String>('roomTypeName'),
@@ -390,8 +394,12 @@ class OrderDetail {
 
   final OrderSummary summary;
 
-  /// Gửi kèm khi hoàn tác trả phòng, huỷ, báo khách không đến.
+  /// Gửi kèm khi sửa, hoàn tác trả phòng, huỷ, báo khách không đến.
   final int version;
+
+  /// Đơn chưa xếp phòng thì đây là phòng trước khi bị rời ra.
+  final int roomId;
+  final int sourceId;
   final int guestCount;
 
   /// Null khi khách không có số hoặc người xem thiếu quyền.

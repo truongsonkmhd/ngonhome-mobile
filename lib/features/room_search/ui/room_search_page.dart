@@ -15,6 +15,7 @@ class RoomSearchPage extends StatelessWidget {
     required this.repository,
     required this.schedules,
     required this.memory,
+    this.onBook,
     this.bottomBar,
   });
 
@@ -22,6 +23,7 @@ class RoomSearchPage extends StatelessWidget {
   final RoomSearchRepository repository;
   final CheckoutScheduleRepository schedules;
   final RoomSearchMemory memory;
+  final BookRoom? onBook;
   final Widget? bottomBar;
 
   @override
@@ -34,6 +36,7 @@ class RoomSearchPage extends StatelessWidget {
       schedules: schedules,
       user: user,
       memory: memory,
+      onBook: onBook,
     ),
   );
 }

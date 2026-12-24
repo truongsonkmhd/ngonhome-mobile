@@ -12,6 +12,7 @@ import '../features/housekeeping/data/housekeeping_repository.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/notifications/data/notification_repository.dart';
 import '../features/notifications/ui/notifications_controller.dart';
+import '../features/orders/data/booking_repository.dart';
 import '../features/orders/data/order_repository.dart';
 import '../features/orders/ui/orders_controller.dart';
 import '../features/overview/data/overview_repository.dart';
@@ -42,6 +43,7 @@ class AppDependencies {
     roomSearch = HttpRoomSearchRepository(api);
     overview = HttpOverviewRepository(api);
     orders = HttpOrderRepository(api);
+    bookings = HttpBookingRepository(api);
     guests = HttpGuestRepository(api);
     roomCalendar = HttpRoomCalendarRepository(api);
     reports = HttpReportRepository(api);
@@ -56,6 +58,7 @@ class AppDependencies {
   late final RoomSearchRepository roomSearch;
   late final OverviewRepository overview;
   late final OrderRepository orders;
+  late final BookingRepository bookings;
   late final GuestRepository guests;
   late final RoomCalendarRepository roomCalendar;
   late final ReportRepository reports;

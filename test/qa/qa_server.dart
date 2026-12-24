@@ -10,7 +10,8 @@
 // ReportLedgerService, và NotificationService, NotificationType,
 // NotificationText, và StayService, OrderAccess (nhận, trả, hoàn tác trả
 // phòng), OrderWriter.cancel, noShow, và RoomLockController, RoomLockService
-// (khoá, mở khoá phòng).
+// (khoá, mở khoá phòng), và PricingController.quote, BookingSourceService.list,
+// OrderWriter.create, OrderService.overlap (tạo một đơn, không kèm khoản thu).
 // Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
@@ -43,6 +44,7 @@ const permCheckOut = 'stay.check_out';
 const permUndo = 'stay.undo_check_out';
 const permCancel = 'booking.cancel';
 const permRefund = 'payment.refund';
+const permOverride = 'booking.override_price';
 
 /// Bản máy chủ đang được chép; bản sau có đủ luật của bản trước.
 enum QaBackend {
@@ -139,7 +141,7 @@ class QaRoom {
   String status;
   DateTime? changedAt;
   String? changedBy;
-  final bool salesSuspended;
+  bool salesSuspended;
 
   /// Khác null là đang có khách.
   final String? guestName;
@@ -236,6 +238,7 @@ class QaBooking {
     this.pastCheckout = false,
     this.customerId,
     this.sourceId = 1,
+    this.guestCount = 2,
     this.version = 1,
   }) : actualIn = actualIn == null ? null : _seconds(actualIn),
        systemPrice = systemPrice ?? roomCharge,
@@ -301,6 +304,7 @@ class QaBooking {
 
   /// Nguồn đặt, trong [QaServer.sources].
   final int sourceId;
+  final int guestCount;
 
   /// Hết khoảng occupancy, không tính lúc này.
   DateTime get occupiedUntil => checkOut.add(Duration(minutes: bufferMinutes));
@@ -634,6 +638,9 @@ typedef QaTaskWrite = ({
 /// cancel, no-show.
 typedef QaStayWrite = ({int code, String command, String by});
 
+/// Một dòng nhật ký ORDER_CREATED.
+typedef QaCreateWrite = ({int code, String by});
+
 /// Một dòng nhật ký ROOM_LOCKED hoặc ROOM_UNLOCKED.
 typedef QaLockWrite = ({int id, String action, String by});
 
@@ -814,6 +821,9 @@ class QaServer extends http.BaseClient {
 
   /// Nguồn đặt và phương thức thu, theo thứ tự sort_order.
   List<(int, String)> sources = [(1, 'Nguồn mẫu')];
+
+  /// Mã các nguồn đã ngừng dùng: vẫn nằm trong danh sách, active là false.
+  final Set<int> inactiveSources = {};
   List<(int, String)> methods = [(1, 'Chuyển khoản'), (2, 'Tiền mặt')];
 
   /// Theo thứ tự sort_order.
@@ -853,6 +863,7 @@ class QaServer extends http.BaseClient {
   final List<QaTaskWrite> taskWrites = [];
   final List<QaFoodWrite> foodWrites = [];
   final List<QaStayWrite> stayWrites = [];
+  final List<QaCreateWrite> createWrites = [];
   final List<QaLockWrite> lockWrites = [];
 
   /// Bảng notification, thứ tự nào cũng được.
@@ -954,7 +965,11 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get dashboards => to('/api/dashboard');
   Iterable<QaCall> get alertLists => to('/api/alerts');
   Iterable<QaCall> get calendars => to('/api/room-calendar');
-  Iterable<QaCall> get orderLists => to('/api/orders');
+  Iterable<QaCall> get orderLists =>
+      to('/api/orders').where((c) => c.method == 'GET');
+  Iterable<QaCall> get createCalls =>
+      to('/api/orders').where((c) => c.method == 'POST');
+  Iterable<QaCall> get priceQuotes => to('/api/price-quote');
   Iterable<QaCall> get overdues => to('/api/orders/overdue');
   Iterable<QaCall> get orderDetails =>
       calls.where((c) => RegExp(r'^/api/orders/\d+$').hasMatch(c.path));
@@ -1059,6 +1074,9 @@ class QaServer extends http.BaseClient {
     beforeClose = null;
     race?.call();
   }
+
+  /// Như [beforeClose], cho lệnh tạo đơn: sau lần app đọc lại giá sau cùng.
+  void Function()? beforeCreate;
 
   /// Thu ngân thu [amount] trên máy khác. Không đổi version của đơn.
   void collect(int code, int amount) => booking(code).balance -= amount;
@@ -1251,6 +1269,12 @@ class QaServer extends http.BaseClient {
         return _readAllNotifications(user, call);
       case 'POST /api/room-locks':
         return _createLocks(user, call);
+      case 'GET /api/price-quote':
+        return _priceQuote(user, call);
+      case 'GET /api/booking-sources':
+        return _sourceList();
+      case 'POST /api/orders':
+        return _createOrder(user, call);
     }
     const photoPath = '/api/room-photos/';
     if (call.method == 'GET' && call.path.startsWith(photoPath)) {
@@ -1761,7 +1785,7 @@ class QaServer extends http.BaseClient {
         ])!;
         rows
           ..add('Kênh · Khách', join(' · ', [channel, guest]))
-          ..add('Lưu trú', stay(from, to, o == null ? null : 2))
+          ..add('Lưu trú', stay(from, to, o?.guestCount))
           ..add('Phòng', roomAt)
           ..add('Tổng tiền', sum)
           ..add('Đã thu', money ? vnd(paid) : null);
@@ -2185,7 +2209,7 @@ class QaServer extends http.BaseClient {
       'roomId': r.id,
       'roomCode': r.code,
       'guestName': b.guestName,
-      'bookingSourceName': 'Nguồn mẫu',
+      'bookingSourceName': _sourceName(b.sourceId),
       'checkInAt': qaInstant(b.checkIn),
       'checkOutAt': qaInstant(b.checkOut),
       'money': b._money,
@@ -2558,8 +2582,8 @@ class QaServer extends http.BaseClient {
       ..._fullSummary(b),
       'customerId': b.customerId ?? 5000 + b.code,
       'customerPhone': b.phone,
-      'bookingSourceId': 1,
-      'guestCount': 2,
+      'bookingSourceId': b.sourceId,
+      'guestCount': b.guestCount,
       'systemPrice': b.systemPrice,
       // Không xét money.view, đúng như máy chủ
       'priceOverridden': b.roomCharge != b.systemPrice,
@@ -2755,6 +2779,313 @@ class QaServer extends http.BaseClient {
         return null;
       },
     );
+  }
+
+  // ------------------------------------------ Báo giá phòng, nguồn, tạo đơn
+
+  /// PricingController.quote: có tiền mà chỉ đòi booking.view, không xét
+  /// money.view, phòng ngừng bán hay đang khoá.
+  _Reply _priceQuote(QaUser user, QaCall call) {
+    if (!user.permissions.contains(permBooking)) return _forbidden;
+    final raw = call.query['roomId'] ?? '';
+    final roomId = int.tryParse(raw);
+    if (raw.isNotEmpty && roomId == null) return _badRequest;
+    return _withStay(
+      call,
+      first: () => roomId == null || roomId < 1
+          ? _invalidParam('Chọn phòng cần tính giá.')
+          : null,
+      (stay) {
+        final place = rooms.where((r) => r.id == roomId).firstOrNull;
+        if (place == null) return _noRoom;
+        final price = _priceOf(place, stay.guests);
+        if (price == null) return _invalid(_noPriceTable);
+        return _Reply(200, {
+          'roomId': roomId,
+          'price': price,
+          'priceBeforeRounding': '$price',
+          'deposit': _deposit(price),
+          'formula': ['Công thức mẫu'],
+          'warnings': priceWarnings,
+        });
+      },
+    );
+  }
+
+  static const _noPriceTable = 'Loại phòng chưa có bảng giá; cần chốt tay.';
+
+  /// BookingSourceService.list: ai đăng nhập cũng đọc được, có cả nguồn đã
+  /// ngừng dùng.
+  _Reply _sourceList() => _Reply(200, {
+    'items': [
+      for (final (i, (id, name)) in sources.indexed)
+        {
+          'id': id,
+          'name': name,
+          'sortOrder': i + 1,
+          'active': !inactiveSources.contains(id),
+          'version': 0,
+        },
+    ],
+  });
+
+  String _sourceName(int id) =>
+      sources.where((s) => s.$1 == id).firstOrNull?.$2 ?? 'Nguồn mẫu';
+
+  /// OrderController.create: quyền, dạng thân (OrderCreateBody), khoá chống
+  /// trùng, rồi [_doCreate]. Không xét money.view.
+  _Reply _createOrder(QaUser user, QaCall call) {
+    final race = beforeCreate;
+    beforeCreate = null;
+    race?.call();
+    if (!user.permissions.contains(permCreate)) return _forbidden;
+    final body = call.body;
+    for (final k in ['bookingSourceId', 'roomId', 'guestCount', 'roomCharge']) {
+      if (body[k] is! int?) return _badRequest;
+    }
+    for (final k in ['guestName', 'phone', 'priceOverrideReason', 'note']) {
+      if (body[k] is! String?) return _badRequest;
+    }
+    final from = _bodyTime(body['checkInAt']);
+    final to = _bodyTime(body['checkOutAt']);
+    if ((body['checkInAt'] != null && from == null) ||
+        (body['checkOutAt'] != null && to == null)) {
+      return _badRequest;
+    }
+    if (body['initialPayment'] != null) {
+      throw UnimplementedError('Máy chủ giả không thu tiền lúc tạo đơn.');
+    }
+    final sourceId = body['bookingSourceId'] as int?;
+    final roomId = body['roomId'] as int?;
+    final guests = body['guestCount'] as int? ?? 2;
+    final charge = body['roomCharge'] as int?;
+    final name = body['guestName'] as String?;
+    final phone = body['phone'] as String?;
+    final reason = body['priceOverrideReason'] as String?;
+    final note = body['note'] as String?;
+    if (sourceId == null ||
+        sourceId < 1 ||
+        roomId == null ||
+        roomId < 1 ||
+        from == null ||
+        to == null ||
+        guests < 1 ||
+        guests > 50 ||
+        charge == null ||
+        charge < 0 ||
+        charge > 10000000000 ||
+        name == null ||
+        name.trim().isEmpty ||
+        name.length > 150 ||
+        (phone != null &&
+            (phone.length > 30 ||
+                !RegExp(r'^[0-9+ .()-]*$').hasMatch(phone))) ||
+        (reason != null && reason.length > 500) ||
+        (note != null && note.length > 2000)) {
+      return _badBody;
+    }
+    final reply = _runOnce(
+      user,
+      call,
+      'POST /api/orders',
+      {
+        'bookingSourceId': sourceId,
+        'guestName': name,
+        'phone': phone,
+        'roomId': roomId,
+        'checkInAt': from.toIso8601String(),
+        'checkOutAt': to.toIso8601String(),
+        'guestCount': guests,
+        'roomCharge': charge,
+        'priceOverrideReason': reason,
+        'note': note,
+      },
+      () => _doCreate(
+        user,
+        roomId: roomId,
+        sourceId: sourceId,
+        from: from,
+        to: to,
+        guests: guests,
+        charge: charge,
+        name: name.trim(),
+        phone: _blankToNull(phone),
+        reason: _blankToNull(reason),
+        note: _blankToNull(note),
+      ),
+    );
+    return reply.status == 200
+        ? _Reply(201, _forCaller(user, (reply.json! as Map).cast()))
+        : reply;
+  }
+
+  static String? _blankToNull(String? s) {
+    final text = s?.trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
+  /// OrderWriter.doCreate, đúng thứ tự kiểm: giờ, phòng, nguồn, khoá phòng,
+  /// giá, rồi mới tới trùng giờ (ràng buộc booking_order_no_overlap).
+  _Reply _doCreate(
+    QaUser user, {
+    required int roomId,
+    required int sourceId,
+    required DateTime from,
+    required DateTime to,
+    required int guests,
+    required int charge,
+    required String name,
+    required String? phone,
+    required String? reason,
+    required String? note,
+  }) {
+    if (!to.isAfter(from)) return _invalidParam('Giờ trả phải sau giờ nhận.');
+    if (to.difference(from).inDays > 31) {
+      return _invalidParam('Khoảng thời gian tối đa 31 ngày.');
+    }
+    final place = rooms.where((r) => r.id == roomId).firstOrNull;
+    if (place == null) return _noRoom;
+    if (rooms.any((bed) => bed.parentId == roomId)) {
+      return _invalid(
+        'Phòng ${place.code} là phòng chứa giường, hãy chọn từng giường.',
+      );
+    }
+    if (place.salesSuspended) {
+      return _conflict(
+        'ROOM_SUSPENDED',
+        'Phòng ${place.code} đang ngừng bán.',
+        {'roomId': roomId},
+      );
+    }
+    if (!sources.any((s) => s.$1 == sourceId) ||
+        inactiveSources.contains(sourceId)) {
+      return _error(404, 'NOT_FOUND', 'Không tìm thấy nguồn khách đang dùng.');
+    }
+    String vn(DateTime t) {
+      final v = t.toUtc().add(const Duration(hours: 7)).toIso8601String();
+      final [y, m, d] = v.substring(0, 10).split('-');
+      return '${v.substring(11, 16)} $d/$m/$y';
+    }
+
+    // Nửa mở [giờ nhận, giờ trả + phút dọn)
+    final until = to.add(buffer);
+    bool overlaps(DateTime start, DateTime end) =>
+        start.isBefore(until) && from.isBefore(end);
+    final locked = [
+      for (final (i, l) in locks.indexed)
+        if (l.roomId == roomId && !l.deleted && overlaps(l.startsAt, l.endsAt))
+          (id: i + 1, lock: l),
+    ]..sort((a, b) => a.lock.startsAt.compareTo(b.lock.startsAt));
+    if (locked.firstOrNull case (:final id, :final lock)) {
+      final kind = switch (lock.kind) {
+        'MAINTENANCE' => 'Sửa phòng',
+        'GUEST_HOLD' => 'Khách đặt',
+        _ => 'Khác',
+      };
+      return _conflict(
+        'ROOM_LOCKED',
+        'Phòng ${place.code} đang khoá ($kind) từ ${vn(lock.startsAt)} đến '
+            '${vn(lock.endsAt)}.',
+        {'roomId': roomId, 'lockId': id},
+      );
+    }
+    // checkOverride. Chưa có bảng giá thì giá hệ thống là 0
+    final quoted = _priceOf(place, guests);
+    final system = quoted ?? 0;
+    String? kept;
+    if (charge != system) {
+      if (!user.permissions.contains(permOverride)) {
+        return _error(
+          403,
+          'FORBIDDEN',
+          'Bạn không có quyền chốt giá khác giá hệ thống ($system đồng).',
+        );
+      }
+      kept =
+          reason ??
+          (quoted == null
+              ? 'Chưa có giá hệ thống (loại phòng chưa có bảng giá)'
+              : null);
+      if (kept == null) {
+        return _invalid(
+          'Giá chốt $charge đồng khác giá hệ thống $system đồng: nhập lý do.',
+        );
+      }
+    }
+    final hits = [
+      for (final b in bookings)
+        if (b.roomId == roomId &&
+            !b._closed &&
+            !b.unassigned &&
+            overlaps(b.checkIn, b.occupiedUntil))
+          b,
+    ]..sort(_byCheckIn);
+    if (hits.firstOrNull case final hit?) {
+      return _conflict(
+        'ORDER_OVERLAP',
+        'Phòng ${place.code} đã có đơn ${hit.code} từ ${vn(hit.checkIn)} đến '
+            '${vn(hit.checkOut)} (tính cả ${hit.bufferMinutes} phút dọn).',
+        {
+          'orderCode': hit.code,
+          'checkInAt': qaInstant(hit.checkIn),
+          'checkOutAt': qaInstant(hit.checkOut),
+        },
+      );
+    }
+    final order = QaBooking(
+      bookings.fold(9000, (m, b) => max(m, b.code)) + 1,
+      roomId,
+      checkIn: from,
+      checkOut: to,
+      guestName: name,
+      phone: phone,
+      note: note,
+      roomCharge: charge,
+      systemPrice: system,
+      priceOverrideReason: kept,
+      balance: charge,
+      bufferMinutes: buffer.inMinutes,
+      customerId: _attachCustomer(name, phone),
+      sourceId: sourceId,
+      guestCount: guests,
+      version: 0,
+    );
+    bookings = [...bookings, order];
+    createWrites.add((code: order.code, by: user.username));
+    notifications = [
+      ...notifications,
+      QaNotification(
+        notifications.fold(8000, (m, n) => max(m, n.id)) + 1,
+        'BOOKING_CREATED',
+        occurredAt: wallClock(),
+        facilityId: place.facilityId,
+        orderCode: order.code,
+        roomCode: place.code,
+        actor: 'user:${user.username}',
+        guestName: name,
+        guestPhone: phone,
+        amount: charge,
+        detail: {
+          'checkInAt': qaInstant(from),
+          'checkOutAt': qaInstant(to),
+          'bookingSourceName': _sourceName(sourceId),
+        },
+      ),
+    ];
+    return _Reply(200, _detail(order));
+  }
+
+  /// CustomerService.attachForOrder: một số điện thoại một hồ sơ.
+  int _attachCustomer(String name, String? phone) {
+    final old = phone == null
+        ? null
+        : customers
+              .where((c) => _digits(c.phone ?? '') == _digits(phone))
+              .firstOrNull;
+    if (old != null) return old.id;
+    final id = customers.fold(7000, (m, c) => max(m, c.id)) + 1;
+    customers = [...customers, QaCustomer(id, name, phone: phone)];
+    return id;
   }
 
   // ------------------------------------------------ Huỷ, khách không đến
@@ -3308,9 +3639,9 @@ class QaServer extends http.BaseClient {
             // Thiếu quyền: balance vẫn có, bằng null; money thì bỏ hẳn
             'balance': money ? b.balance : null,
             'overlapping': _overlapping(b),
-            'bookingSourceId': 1,
-            'bookingSourceName': 'Nguồn mẫu',
-            'guestCount': 2,
+            'bookingSourceId': b.sourceId,
+            'bookingSourceName': _sourceName(b.sourceId),
+            'guestCount': b.guestCount,
             'createdAt': qaInstant(_recorded),
             if (money) 'money': b._money,
             'pastCheckout': b.status == 'IN_STAY' && b.pastCheckout,
@@ -3348,12 +3679,7 @@ class QaServer extends http.BaseClient {
       for (final k in ['roomIds', 'startsAt', 'endsAt', 'kind', 'note'])
         k: call.body[k],
     };
-    // Jackson không đọc được thì 400 BAD_REQUEST; giờ phải kèm múi giờ
-    DateTime? time(Object? raw) =>
-        raw is String && RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(raw)
-        ? _parseTime(raw)
-        : null;
-    final (from, to) = (time(start), time(end));
+    final (from, to) = (_bodyTime(start), _bodyTime(end));
     if ((ids != null && (ids is! List || ids.any((i) => i is! int?))) ||
         (start != null && from == null) ||
         (end != null && to == null) ||
@@ -3737,6 +4063,13 @@ class QaServer extends http.BaseClient {
         ? _error(404, 'NOT_FOUND', 'Không tìm thấy ảnh.')
         : _Reply.image(bytes);
   }
+
+  /// Giờ trong thân JSON: Jackson không đọc được thì 400 BAD_REQUEST, phải kèm
+  /// múi giờ.
+  static DateTime? _bodyTime(Object? raw) =>
+      raw is String && RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(raw)
+      ? _parseTime(raw)
+      : null;
 
   /// PricingService.parseTime; không có múi giờ thì hiểu là giờ Việt Nam.
   static DateTime? _parseTime(String raw) {

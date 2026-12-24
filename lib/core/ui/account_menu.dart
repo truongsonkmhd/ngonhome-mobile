@@ -36,6 +36,11 @@ class AccountScaffold extends StatefulWidget {
     context.findAncestorStateOfType<_AccountScaffoldState>()?._logout(),
   );
 
+  /// Đang đăng xuất: thân không được mở hộp hay đổi màn.
+  static bool isLoggingOut(BuildContext context) =>
+      context.findAncestorStateOfType<_AccountScaffoldState>()?._loggingOut ??
+      false;
+
   @override
   State<AccountScaffold> createState() => _AccountScaffoldState();
 }
@@ -169,7 +174,8 @@ void leaveRoute(BuildContext context, [VoidCallback? onBack]) {
   if (route == null || !route.isCurrent) return;
   if (route.secondaryAnimation?.isDismissed == false) return;
   if (onBack == null) {
-    Navigator.of(context).pop();
+    // Màn đang nhập dở có thể hỏi lại trước khi đóng
+    unawaited(Navigator.of(context).maybePop());
   } else {
     onBack();
   }

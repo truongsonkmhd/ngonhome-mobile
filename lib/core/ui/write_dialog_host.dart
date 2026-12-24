@@ -11,9 +11,11 @@ typedef WriteCall = Future<R> Function<R>(Future<R> Function() call);
 typedef WriteOutcome<T> = ({T? reply, bool sent, bool uncertain});
 
 class _OpenDialog {
+  _OpenDialog({required this.uncertain});
+
   Route<Object?>? route;
   bool sent = false;
-  bool uncertain = false;
+  bool uncertain;
 }
 
 /// Phần chung của màn mở hộp ghi: gỡ được hộp từ ngoài, và lệnh về sau khi hộp
@@ -27,10 +29,12 @@ mixin WriteDialogHost<W extends StatefulWidget> on State<W> {
   /// Lệnh của hộp đã bị gỡ vừa có kết quả: tải lại màn này.
   void onLateWrite();
 
+  /// [uncertain]: hộp này gửi tiếp một lệnh trước đó chưa rõ kết quả.
   Future<WriteOutcome<T>> openWriteDialog<T extends Object>(
-    Widget Function(WriteCall write) build,
-  ) async {
-    final current = _OpenDialog();
+    Widget Function(WriteCall write) build, {
+    bool uncertain = false,
+  }) async {
+    final current = _OpenDialog(uncertain: uncertain);
     Future<R> write<R>(Future<R> Function() call) async {
       final unclear = current.uncertain;
       current.sent = current.uncertain = true;

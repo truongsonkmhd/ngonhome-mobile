@@ -19,6 +19,7 @@ class WriteDialog<T extends Object> extends StatefulWidget {
     required this.content,
     required this.submitLabel,
     this.closeLabel = 'Huỷ',
+    this.idempotencyKey,
     this.validate,
     this.rejectionText,
     this.rejectionAction,
@@ -37,6 +38,10 @@ class WriteDialog<T extends Object> extends StatefulWidget {
   /// Nút đóng mà không gửi. Đổi khi việc trong hộp cũng tên là huỷ.
   final String closeLabel;
 
+  /// Khoá của lần gửi trước chưa rõ kết quả, chỉ truyền khi nội dung giống hệt.
+  /// Null thì tạo khoá mới.
+  final String? idempotencyKey;
+
   /// Gọi trước lần gửi đầu. Trả false thì không gửi.
   final bool Function()? validate;
 
@@ -53,7 +58,7 @@ class WriteDialog<T extends Object> extends StatefulWidget {
 }
 
 class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
-  final _key = newIdempotencyKey();
+  late final _key = widget.idempotencyKey ?? newIdempotencyKey();
   bool _locked = false;
   bool _sending = false;
   bool _canSend = true;

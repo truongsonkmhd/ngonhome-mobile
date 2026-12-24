@@ -21,6 +21,8 @@ import 'stay_actions.dart';
 
 /// Mở chi tiết đơn đè lên màn đang xem, nên Back về lại đúng chỗ cũ. Nằm trong
 /// Navigator của màn sau đăng nhập: hết phiên là bị gỡ cùng.
+///
+/// [created]: đơn vừa tạo, thay luôn màn tạo đơn.
 void openOrderDetail(
   BuildContext context, {
   required SessionController session,
@@ -29,22 +31,26 @@ void openOrderDetail(
   required int code,
   required DateTime Function() now,
   OpenRooms? onOpenRooms,
+  bool created = false,
 }) {
   // Chạm đúp chỉ mở một lần
-  if (ModalRoute.isCurrentOf(context) == false) return;
-  unawaited(
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => OrderDetailPage(
-          session: session,
-          repository: repository,
-          schedules: schedules,
-          code: code,
-          now: now,
-          onOpenRooms: onOpenRooms,
-        ),
-      ),
+  if (ModalRoute.of(context)?.isCurrent == false) return;
+  final route = MaterialPageRoute<void>(
+    builder: (_) => OrderDetailPage(
+      session: session,
+      repository: repository,
+      schedules: schedules,
+      code: code,
+      now: now,
+      onOpenRooms: onOpenRooms,
+      created: created,
     ),
+  );
+  final navigator = Navigator.of(context);
+  unawaited(
+    created
+        ? navigator.pushReplacement<void, void>(route)
+        : navigator.push(route),
   );
 }
 
@@ -58,6 +64,7 @@ class OrderDetailPage extends StatelessWidget {
     required this.code,
     this.now = DateTime.now,
     this.onOpenRooms,
+    this.created = false,
   });
 
   final SessionController session;
@@ -66,6 +73,7 @@ class OrderDetailPage extends StatelessWidget {
   final int code;
   final DateTime Function() now;
   final OpenRooms? onOpenRooms;
+  final bool created;
 
   @override
   Widget build(BuildContext context) => AccountScaffold(
@@ -79,6 +87,7 @@ class OrderDetailPage extends StatelessWidget {
       code: code,
       now: now,
       onOpenRooms: onOpenRooms,
+      created: created,
     ),
   );
 }
@@ -92,6 +101,7 @@ class _DetailPanel extends StatefulWidget {
     required this.code,
     required this.now,
     required this.onOpenRooms,
+    required this.created,
   });
 
   final SessionController session;
@@ -101,6 +111,7 @@ class _DetailPanel extends StatefulWidget {
   final int code;
   final DateTime Function() now;
   final OpenRooms? onOpenRooms;
+  final bool created;
 
   @override
   State<_DetailPanel> createState() => _DetailPanelState();
@@ -171,7 +182,21 @@ class _DetailPanelState extends State<_DetailPanel>
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(16),
-                    children: _content(c),
+                    children: [
+                      // Đúng cả khi chưa tải được chi tiết
+                      if (widget.created)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              'Đã tạo đơn ${widget.code}',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                        ),
+                      ..._content(c),
+                    ],
                   ),
                 ),
               ),

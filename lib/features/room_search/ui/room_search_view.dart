@@ -11,12 +11,20 @@ import '../../../core/ui/stamp_field.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
+import '../data/room_search.dart';
 import '../data/room_search_repository.dart';
 import 'quote_sheet.dart';
 import 'room_search_controller.dart';
 import 'room_search_form.dart';
 import 'room_search_results.dart';
 import 'room_suggestions.dart';
+
+/// Đặt [room] theo đúng điều kiện [query] đã tìm ra nó.
+typedef BookRoom = void Function(
+  BuildContext context,
+  AvailableRoom room,
+  RoomSearchQuery query,
+);
 
 /// Nội dung màn Tìm phòng, không có Scaffold.
 class RoomSearchPanel extends StatefulWidget {
@@ -26,6 +34,7 @@ class RoomSearchPanel extends StatefulWidget {
     required this.schedules,
     required this.user,
     required this.memory,
+    this.onBook,
     this.now = DateTime.now,
   });
 
@@ -33,6 +42,9 @@ class RoomSearchPanel extends StatefulWidget {
   final CheckoutScheduleRepository schedules;
   final CurrentUser user;
   final RoomSearchMemory memory;
+
+  /// Null khi người này không tạo được đơn.
+  final BookRoom? onBook;
   final DateTime Function() now;
 
   @override
@@ -204,6 +216,7 @@ class _RoomSearchPanelState extends State<RoomSearchPanel>
             ),
           )
         : null;
+    final onBook = widget.onBook;
     return SliverMainAxisGroup(
       slivers: [
         SliverPadding(
@@ -225,6 +238,9 @@ class _RoomSearchPanelState extends State<RoomSearchPanel>
           fullFacilities: c.fullFacilities,
           showPrice: c.canSeeMoney,
           onQuote: onQuote,
+          onBook: onBook == null
+              ? null
+              : (room) => onBook(context, room, query),
         ),
       ],
     );

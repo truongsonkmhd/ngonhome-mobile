@@ -11,6 +11,7 @@ import '../features/housekeeping/ui/housekeeping_page.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/more/more_page.dart';
 import '../features/notifications/ui/notifications_page.dart';
+import '../features/orders/ui/new_order_page.dart';
 import '../features/orders/ui/order_detail_page.dart';
 import '../features/orders/ui/orders_page.dart';
 import '../features/orders/ui/overdue_page.dart';
@@ -209,8 +210,13 @@ class _TabRoute extends StatelessWidget {
                 context.go(AppRoutes.from(tab, AppTab.housekeeping));
               }
             : null;
-        void openOrder(BuildContext context, int code) => openOrderDetail(
+        void openOrder(
+          BuildContext context,
+          int code, {
+          bool created = false,
+        }) => openOrderDetail(
           context,
+          created: created,
           session: session,
           repository: dependencies.orders,
           schedules: dependencies.checkoutSchedules,
@@ -258,6 +264,17 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.roomSearch,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.roomSearchMemory,
+            onBook: canBook(permissions)
+                ? (context, room, query) => openNewOrder(
+                    context,
+                    session: session,
+                    repository: dependencies.bookings,
+                    room: room,
+                    query: query,
+                    now: DateTime.now,
+                    onOpenOrder: openOrder,
+                  )
+                : null,
             bottomBar: bottomBar,
           ),
           AppTab.orders => OrdersPage(

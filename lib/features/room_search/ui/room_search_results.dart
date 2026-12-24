@@ -15,6 +15,7 @@ class RoomResultsSliver extends StatelessWidget {
     required this.showPrice,
     required this.stayLength,
     required this.onQuote,
+    required this.onBook,
   });
 
   final List<RoomGroup> groups;
@@ -28,6 +29,9 @@ class RoomResultsSliver extends StatelessWidget {
 
   /// Null khi người xem không được lấy báo giá.
   final void Function(int roomId, String roomCode)? onQuote;
+
+  /// Null khi người xem không tạo được đơn.
+  final void Function(AvailableRoom room)? onBook;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +55,7 @@ class RoomResultsSliver extends StatelessWidget {
             showPrice: showPrice,
             stayLength: stayLength,
             onQuote: onQuote,
+            onBook: onBook,
           ),
       ],
       if (fullFacilities.isNotEmpty)
@@ -75,16 +80,19 @@ class _RoomCard extends StatelessWidget {
     required this.showPrice,
     required this.stayLength,
     required this.onQuote,
+    required this.onBook,
   });
 
   final AvailableRoom room;
   final bool showPrice;
   final String stayLength;
   final void Function(int roomId, String roomCode)? onQuote;
+  final void Function(AvailableRoom room)? onBook;
 
   @override
   Widget build(BuildContext context) {
     final onQuote = this.onQuote;
+    final onBook = this.onBook;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Card(
@@ -113,6 +121,11 @@ class _RoomCard extends StatelessWidget {
                 QuoteButton(
                   roomCode: room.roomCode,
                   onPressed: () => onQuote(room.roomId, room.roomCode),
+                ),
+              if (onBook != null)
+                FilledButton(
+                  onPressed: () => onBook(room),
+                  child: Text('Đặt phòng ${room.roomCode}'),
                 ),
             ],
           ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -18,13 +19,15 @@ abstract interface class SessionTokens {
   void onPasswordChangeRequired();
 }
 
-/// Gọi API JSON. Không ghi log thân yêu cầu, phản hồi hay token.
+/// Gọi API JSON, và tải ảnh. Không ghi log thân yêu cầu, phản hồi hay token.
 class ApiClient {
   ApiClient({
     required this._baseUrl,
     required http.Client httpClient,
     this._timeout = const Duration(seconds: 20),
   }) : _http = httpClient;
+
+  static const _imageTimeout = Duration(seconds: 60);
 
   final Uri _baseUrl;
   final http.Client _http;
@@ -35,6 +38,16 @@ class ApiClient {
 
   Future<Object?> get(String path, {Map<String, String>? query}) =>
       _call('GET', path, query: query, session: _session);
+
+  /// Tải ảnh, trả nguyên byte. Nơi hiện ảnh tự xử lý khi byte không giải mã
+  /// được. Ảnh có thể tới 10 MB nên hạn chờ dài hơn.
+  Future<Uint8List> getImage(String path) async => (await _request(
+    'GET',
+    path,
+    accept: 'image/*',
+    timeout: _imageTimeout,
+    session: _session,
+  )).bodyBytes;
 
   Future<Object?> post(
     String path, {
@@ -71,11 +84,45 @@ class ApiClient {
     String? idempotencyKey,
     required SessionTokens? session,
   }) async {
+    final response = await _request(
+      method,
+      path,
+      query: query,
+      body: body,
+      idempotencyKey: idempotencyKey,
+      session: session,
+    );
+    if (response.bodyBytes.isEmpty) return null;
+    try {
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw ApiException.badResponse(response.statusCode);
+    }
+  }
+
+  /// Phản hồi 2xx; còn lại đều ném [ApiException].
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    String? idempotencyKey,
+    String accept = 'application/json',
+    Duration? timeout,
+    required SessionTokens? session,
+  }) async {
     final uri = _uri(path, query);
     // Mã hoá một lần để lần gửi lại giống hệt lần đầu
     final bytes = body == null ? null : utf8.encode(jsonEncode(body));
-    Future<http.Response> send(String? token) =>
-        _send(method, uri, bytes, token, idempotencyKey);
+    Future<http.Response> send(String? token) => _send(
+      method,
+      uri,
+      bytes,
+      token,
+      idempotencyKey,
+      accept,
+      timeout ?? _timeout,
+    );
     final epoch = session?.epoch;
 
     // Phiên đã đổi trong lúc chờ thì bỏ cả kết quả lẫn lỗi của lần gọi cũ
@@ -103,12 +150,7 @@ class ApiClient {
     }
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      if (response.bodyBytes.isEmpty) return null;
-      try {
-        return jsonDecode(utf8.decode(response.bodyBytes));
-      } on FormatException {
-        throw ApiException.badResponse(response.statusCode);
-      }
+      return response;
     }
 
     final error = _errorOf(response);
@@ -128,12 +170,14 @@ class ApiClient {
     List<int>? body,
     String? token,
     String? idempotencyKey,
+    String accept,
+    Duration timeout,
   ) async {
     final abort = Completer<void>();
     final request =
         http.AbortableRequest(method, uri, abortTrigger: abort.future)
           ..followRedirects = false
-          ..headers['Accept'] = 'application/json';
+          ..headers['Accept'] = accept;
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     if (idempotencyKey != null) {
       request.headers['Idempotency-Key'] = idempotencyKey;
@@ -146,7 +190,7 @@ class ApiClient {
       return await _http
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(_timeout);
+          .timeout(timeout);
     } on TimeoutException {
       abort.complete();
       throw const ApiException.network();

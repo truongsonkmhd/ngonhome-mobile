@@ -17,8 +17,11 @@
 | [F002](F002.md) | Dọn phòng: bảng phòng, báo sạch/bẩn | Nhóm dọn | `pages/ops/CleaningPage.tsx`, `room-board.tsx` | implemented (F002a) | 387 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | `/flutter-migrate verify F002` khi có thiết bị |
 | [F002b](F002b.md) | Đang dọn, đồ ăn khách để lại | Nhóm dọn | `room-board.tsx`, `cleaning-work.tsx`, `cleaning-calendar.ts` | implemented | 522 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Triển khai máy chủ có bản sửa báo sạch trước khi phát hành app; chủ trả lời Q2 đến Q6; `/flutter-migrate verify F002b` khi có thiết bị |
 | [F003](F003.md) | Tìm phòng trống theo ngày giờ, chỉ xem | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx`, `pages/sales/RoomSearchPage.tsx` | implemented | 613 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời S1 đến S4; `/flutter-migrate verify F003` khi có thiết bị |
+| [F004](F004.md) | Báo giá và gợi ý 2 căn từ kết quả tìm phòng, chỉ sao chép | Lễ tân, chủ | `pages/room-profile/QuoteDialog.tsx`, `SuggestionsPanel.tsx` | implemented | 677 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời B1 đến B4; `/flutter-migrate verify F004` khi có thiết bị |
 
 ## Lộ trình đề xuất
+
+F004 đã làm, xem Danh mục.
 
 Đề xuất của PM ngày 24/12/2026, chủ chưa chốt. Thứ tự: việc chỉ xem trước, lệnh ghi không đụng tiền sau, ghi tiền sau cùng. Mỗi dòng còn phải lập hồ sơ riêng. "Backend thêm: không" nghĩa là API cần dùng đã có ở bản `c3e4ac6`.
 
@@ -26,7 +29,6 @@
 
 | ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
 |---|---|---|---|---|---|
-| F004 | Báo giá và gợi ý 2 căn từ kết quả tìm phòng | `pages/room-profile/QuoteDialog.tsx`, `SuggestionsPanel.tsx` | Gợi ý: `booking.view`. Câu báo giá: thêm `money.view` | Câu báo giá có tài khoản nhận tiền và mã QR, sai là khách chuyển nhầm: dùng nguyên văn máy chủ trả, app không tự ghép. Ảnh phòng tải kèm token | Không |
 | F005 | Bảng điều khiển, Cảnh báo; thêm mục "Thêm" trên thanh dưới | `pages/ops/DashboardPage.tsx`, `pages/ops/notifications/NotificationsPage.tsx` (thẻ Cảnh báo) | `booking.view`; ô tiền cần `money.view` | Thanh dưới đã có ba thẻ, thêm nữa thì chật. Đổi màn mở đầu của lễ tân, chủ là việc chủ chốt | Không |
 | F006 | Danh sách đơn, chi tiết đơn, đơn quá giờ | `pages/sales/OrdersPage.tsx`, `pages/stay/OverduePage.tsx` | `booking.view`; số điện thoại cần `guest.contact_view`, tiền cần `money.view` | Nhiều dữ liệu khách nhất tới lúc này. Là nền cho mọi lệnh ghi ở đợt 2, 3 | Không |
 | F007 | Lịch phòng một ngày, dạng danh sách theo phòng | `pages/sales/RoomMapPage.tsx` | `booking.view` | Tải nặng khi nhiều phòng; không bê lưới của web lên | Không |

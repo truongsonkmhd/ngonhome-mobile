@@ -106,9 +106,10 @@ class StaleBanner extends StatelessWidget {
 
 /// Khung chờ của danh sách thẻ, đứng yên. [label] cho trình đọc màn hình.
 class ListSkeleton extends StatelessWidget {
-  const ListSkeleton({super.key, required this.label});
+  const ListSkeleton({super.key, required this.label, this.count = 4});
 
   final String label;
+  final int count;
 
   static Widget _bar(double width) => Container(
     width: width,
@@ -126,7 +127,7 @@ class ListSkeleton extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < count; i++)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Card(

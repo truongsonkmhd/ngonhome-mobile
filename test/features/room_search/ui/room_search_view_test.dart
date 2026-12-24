@@ -140,6 +140,10 @@ void main() {
   });
 
   testWidgets('G5, G6: kết quả theo cơ sở, có giá', (tester) async {
+    // Đủ cao để cả ba thẻ đều được dựng
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await _open(
       tester,
       results: true,

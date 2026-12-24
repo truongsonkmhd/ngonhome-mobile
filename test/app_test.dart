@@ -11,6 +11,8 @@ import 'package:ngonhome_mobile/main.dart';
 import 'app/app_test_support.dart';
 import 'core/support/fake_server.dart';
 import 'features/auth/ui/ui_test_support.dart';
+import 'features/checkout_schedule/ui/schedule_test_support.dart'
+    show bringToFront, sendToBackground;
 
 const _networkError =
     'Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.';
@@ -618,6 +620,54 @@ void main() {
       expect(app.server.requests.skip(before).map((r) => r.method).toSet(), {
         'GET',
       });
+    });
+
+    testWidgets('H12: báo giá và gợi ý chỉ gửi GET, Back chỉ đóng báo giá', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {..._receptionist, 'money.view'});
+      await _tapTab(tester, 'Tìm phòng');
+      await searchDefault(tester);
+      final before = app.server.requests.length;
+      await tester.tap(find.text('Gợi ý 2 căn để gửi khách'));
+      await tester.pumpAndSettle();
+      expect(find.text('Phòng 601'), findsOneWidget);
+      await tester.ensureVisible(find.text('Báo giá phòng 601'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Báo giá phòng 601'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tin báo giá mẫu của 1'), findsOneWidget);
+      expect(
+        app.server.to(quotePath).single.url.queryParameters['roomId'],
+        '601',
+      );
+      expect(app.server.requests.skip(before).map((r) => r.method).toSet(), {
+        'GET',
+      });
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Tin báo giá mẫu của 1'), findsNothing);
+      expect(find.text('Phòng 601'), findsOneWidget);
+    });
+
+    testWidgets('H12: hết phiên khi đang mở báo giá thì báo giá mất theo', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {..._receptionist, 'money.view'});
+      await _tapTab(tester, 'Tìm phòng');
+      await searchDefault(tester);
+      await tester.ensureVisible(find.text('Báo giá phòng 501'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Báo giá phòng 501'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tin báo giá mẫu của 1'), findsOneWidget);
+      app.sessionsAlive = false;
+      sendToBackground(tester);
+      bringToFront(tester);
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.text('Tin báo giá mẫu của 1'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
     });
 
     testWidgets('G7: Back ở kết quả về phần nhập, ở phần nhập thì thoát', (

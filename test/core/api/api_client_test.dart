@@ -367,6 +367,30 @@ void main() {
     );
   });
 
+  group('getImage', () {
+    test('F004 H2: gửi token, 401 thì làm mới rồi tải lại một lần', () async {
+      final api = client(
+        (r) => bearerOf(r) == 'cu'
+            ? errorResponse(401, 'UNAUTHENTICATED')
+            : http.Response.bytes([0, 255], 200),
+      );
+      expect(await api.getImage('/api/anh'), [0, 255]);
+      expect(requests.map(bearerOf), ['cu', 'moi']);
+      expect(requests.last.headers['Accept'], 'image/*');
+    });
+
+    test('F004 H2: đổi phiên trong lúc tải thì bỏ ảnh', () async {
+      final api = client((_) {
+        session.epoch++;
+        return http.Response.bytes([1], 200);
+      });
+      await expectLater(
+        api.getImage('/api/anh'),
+        throwsCode('SESSION_CHANGED', 0),
+      );
+    });
+  });
+
   group('delete', () {
     const key = 'khoa-mau-0001';
 

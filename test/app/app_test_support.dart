@@ -15,6 +15,8 @@ const facilitiesPath = '/api/facilities';
 const roomsPath = '/api/housekeeping/rooms';
 const cleaningTasksPath = '/api/cleaning-tasks';
 const availabilityPath = '/api/availability';
+const suggestionsPath = '/api/room-suggestions';
+const quotePath = '/api/quote-message';
 
 /// Báo sạch, báo bẩn phòng 301. Máy chủ giả nhận lệnh nhưng không đổi phòng.
 const statusPath = '/api/rooms/301/housekeeping-status';
@@ -96,6 +98,35 @@ class TestApp {
               if (permissions.contains('money.view')) 'quotedPrice': 550000,
             },
           ],
+        }),
+      ),
+      suggestionsPath: _authed(
+        (id, _) => jsonResponse({
+          'items': [
+            {
+              'roomId': 600 + id,
+              'roomCode': '60$id',
+              'facilityId': 1,
+              'facilityName': 'Cơ sở Mẫu 1',
+              'roomTypeName': 'Loại Mẫu',
+              'standardCapacity': 2,
+              'housekeepingStatus': 'CLEAN',
+              'reason': 'Lý do mẫu',
+              'photoIds': <String>[],
+            },
+          ],
+        }),
+      ),
+      quotePath: _authed(
+        (id, _) => jsonResponse({
+          'roomId': 500 + id,
+          'roomCode': '50$id',
+          'price': 550000,
+          'deposit': 200000,
+          'qrAmount': 200000,
+          'text': 'Tin báo giá mẫu của $id',
+          'currentShift': 'NIGHT',
+          'warnings': <String>[],
         }),
       ),
       facilitiesPath: _authed(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -8,9 +10,11 @@ import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
 import '../data/room_search_repository.dart';
+import 'quote_sheet.dart';
 import 'room_search_controller.dart';
 import 'room_search_form.dart';
 import 'room_search_results.dart';
+import 'room_suggestions.dart';
 
 /// Nội dung màn Tìm phòng, không có Scaffold.
 class RoomSearchPanel extends StatefulWidget {
@@ -178,12 +182,44 @@ class _RoomSearchPanelState extends State<RoomSearchPanel>
         ),
       );
     }
-    final RoomSearchForm(:checkIn, :checkOut) = c.form;
-    return RoomResultsSliver(
-      groups: groups,
-      stayLength: formatStayLength(checkIn!, checkOut!),
-      fullFacilities: c.fullFacilities,
-      showPrice: c.canSeeMoney,
+    // Đang xem kết quả thì điều kiện luôn đủ
+    final query = c.form.query!;
+    final stayLength = formatStayLength(query.checkInAt, query.checkOutAt);
+    // Tin báo giá có số tiền và tài khoản nhận
+    final onQuote = c.canSeeMoney
+        ? (int roomId, String roomCode) => unawaited(
+            showQuoteSheet(
+              context,
+              repository: widget.repository,
+              query: query,
+              roomId: roomId,
+              roomCode: roomCode,
+            ),
+          )
+        : null;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 16),
+          sliver: SliverToBoxAdapter(
+            child: RoomSuggestions(
+              repository: widget.repository,
+              query: query,
+              results: groups,
+              showPrice: c.canSeeMoney,
+              stayLength: stayLength,
+              onQuote: onQuote,
+            ),
+          ),
+        ),
+        RoomResultsSliver(
+          groups: groups,
+          stayLength: stayLength,
+          fullFacilities: c.fullFacilities,
+          showPrice: c.canSeeMoney,
+          onQuote: onQuote,
+        ),
+      ],
     );
   }
 }

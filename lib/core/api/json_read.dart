@@ -23,6 +23,15 @@ class JsonObject {
     return value;
   }
 
+  /// Mảng chữ bắt buộc.
+  List<String> requiredStrings(String key) {
+    final list = required<List<Object?>>(key);
+    return List.unmodifiable([
+      for (final item in list)
+        item is String ? item : throw const ApiException.badResponse(),
+    ]);
+  }
+
   DateTime requiredInstant(String key) =>
       optionalInstant(key) ?? (throw const ApiException.badResponse());
 

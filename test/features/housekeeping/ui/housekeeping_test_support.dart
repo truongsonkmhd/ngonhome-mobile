@@ -52,6 +52,7 @@ CleaningTask task(
   String? assigneeName,
   String? note,
   int version = 0,
+  DateTime? checkOutAt,
 }) {
   final instant = scheduledAt ?? at(12);
   return CleaningTask(
@@ -68,6 +69,7 @@ CleaningTask task(
     note: note,
     version: version,
     orderStatus: orderStatus,
+    checkOutAt: checkOutAt,
   );
 }
 

@@ -1028,7 +1028,12 @@ void main() {
         ([task('301')], findsOneWidget),
         (<CleaningTask>[], findsNothing),
         ([task('301', status: CleaningTaskStatus.done)], findsNothing),
-        ([task('301', orderStatus: 'IN_STAY')], findsNothing),
+        (
+          [task('301', orderStatus: 'IN_STAY', checkOutAt: at(23))],
+          findsNothing,
+        ),
+        // Qua giờ trả mà lễ tân chưa bấm trả phòng
+        ([task('301', orderStatus: 'IN_STAY')], findsOneWidget),
       ]) {
         final repo = FakeHousekeepingRepository()..onTasks = () => tasks;
         await _open(tester, repo);

@@ -313,6 +313,7 @@ void main() {
         {
           ..._task(),
           'taskId': 5,
+          'checkOutAt': '2026-12-23T13:00:00+07:00',
           'status': 'IN_PROGRESS',
           'assigneeId': 7,
           'assigneeName': 'Lan',
@@ -325,6 +326,7 @@ void main() {
       expect(task.status, CleaningTaskStatus.inProgress);
       expect(task.scheduledAt, DateTime.utc(2026, 12, 23, 5));
       expect(task.scheduledAtText, '2026-12-23T12:00:00+07:00');
+      expect(task.checkOutAt, DateTime.utc(2026, 12, 23, 6));
       expect((task.assigneeId, task.assigneeName), (7, 'Lan'));
       expect((task.note, task.version), ('ghi chú mẫu', 3));
       expect(task.orderStatus, 'COMPLETED');

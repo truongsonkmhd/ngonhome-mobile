@@ -500,6 +500,8 @@ void main() {
             note: 'giữ lại',
             version: 3,
           ),
+          // Khách chưa trả phòng: về chờ, không đóng
+          QaTask(17, 'CHECKOUT', orderCode: 3, status: 'IN_PROGRESS'),
           QaTask(13, 'ARRIVAL', orderCode: 3, status: 'IN_PROGRESS'),
           QaTask(14, 'OTHER', roomId: 11, scheduledAt: _passed(0.3)),
           QaTask(15, 'INSPECT', roomId: 11, scheduledAt: _days(1)),
@@ -514,6 +516,8 @@ void main() {
       expect((status, (json! as Map)['changed']), (200, true));
       expect(server.taskWrites.map((w) => (w.orderCode, w.type, w.status)), [
         (2, 'CHECKOUT', 'DONE'),
+        (1, 'CHECKOUT', 'DONE'),
+        (3, 'CHECKOUT', 'PENDING'),
         (4, 'ARRIVAL', 'DONE'),
         (null, 'OTHER', 'DONE'),
       ]);
@@ -522,7 +526,7 @@ void main() {
         (closed.version, closed.assigneeId, closed.note),
         (4, colleague.id, 'giữ lại'),
       );
-      expect(server.taskOf(1, 'CHECKOUT')!.status, 'IN_PROGRESS');
+      expect(server.taskOf(3, 'ARRIVAL')!.status, 'IN_PROGRESS');
       expect(server.taskOf(5, 'ARRIVAL'), isNull);
     });
 
@@ -670,24 +674,33 @@ void main() {
           QaRoom(13, '303', 'DIRTY'),
           // Còn ghi Sạch mà đã tới giờ trả, khách chưa trả
           QaRoom(14, '304', 'CLEAN'),
+          // Bị báo bẩn khi khách còn ở, chưa tới giờ trả
+          QaRoom(15, '305', 'DIRTY'),
         ]
         ..bookings = [
           _out(_order301, 11),
           _out(900302, 12),
           _out(900304, 14, status: 'IN_STAY'),
+          QaBooking(
+            900305,
+            15,
+            checkIn: _passed(0.3),
+            checkOut: _days(1),
+            status: 'IN_STAY',
+          ),
         ]
         ..tasks = [QaTask(1, 'CHECKOUT', orderCode: 900302, status: 'DONE')];
       final app = await _open(tester, server);
-      for (final code in ['301', '302', '303', '304']) {
+      for (final code in ['301', '302', '303', '304', '305']) {
         expect(_on(code, 'Bẩn'), findsOneWidget, reason: code);
         expect(_on(code, 'Đã dọn xong'), findsOneWidget, reason: code);
         expect(
           _on(code, 'Bắt đầu dọn'),
-          code == '301' ? findsOneWidget : findsNothing,
+          const ['301', '304'].contains(code) ? findsOneWidget : findsNothing,
           reason: code,
         );
       }
-      // Lễ tân bấm trả phòng thì có nút
+      // Bấm trả phòng rồi nút vẫn còn
       server.checkOut(900304);
       await _autoReload(app);
       expect(_on('304', 'Bắt đầu dọn'), findsOneWidget);
@@ -962,6 +975,109 @@ void main() {
     expect(server.commands.last.path, '/api/orders/$next/cleaning-task');
     expect(server.commands.last.status, 200);
     _expectCleaning('301');
+  });
+
+  for (final status in ['IN_STAY', 'NEW']) {
+    qaTest('D7: qua giờ trả chưa bấm trả ($status): bắt đầu, báo sạch, trả '
+        'phòng thì Bẩn, bắt đầu lại được', (tester) async {
+      const late = 900304;
+      const path = '/api/orders/$late/cleaning-task';
+      final server = _server()
+        ..rooms = [QaRoom(11, '301', 'CLEAN')]
+        ..bookings = [_out(late, 11, status: status)];
+      final app = await _open(tester, server);
+      expect(_on('301', 'Bẩn'), findsOneWidget);
+      await _ask(app, '301', 'Bắt đầu dọn');
+      await _press(app, 'Bắt đầu dọn');
+      expect(server.commands.single.path, path);
+      _expectCleaning('301');
+
+      await _ask(app, '301', 'Đã dọn xong');
+      await _press(app, 'Đã dọn xong');
+      expect(server.taskOf(late, 'CHECKOUT')!.status, 'PENDING');
+      expect(_on('301', 'Bẩn'), findsNothing);
+      expect(_on('301', 'Đang dọn'), findsNothing);
+
+      if (status == 'NEW') server.checkIn(late);
+      server.checkOut(late);
+      await _autoReload(app);
+      expect(_on('301', 'Bẩn'), findsOneWidget);
+      expect(_on('301', 'Đang dọn'), findsNothing);
+      await _ask(app, '301', 'Bắt đầu dọn');
+      await _press(app, 'Bắt đầu dọn');
+      expect(server.commands.last.status, 200);
+      _expectCleaning('301');
+      await _ask(app, '301', 'Đã dọn xong');
+      await _press(app, 'Đã dọn xong');
+      expect(server.taskOf(late, 'CHECKOUT')!.status, 'DONE');
+    });
+  }
+
+  qaTest('D7: máy khác báo sạch khi hộp bắt đầu đang mở, trả phòng thì Bẩn', (
+    tester,
+  ) async {
+    const late = 900304;
+    final server = _server()
+      ..rooms = [QaRoom(11, '301', 'DIRTY')]
+      ..bookings = [_out(late, 11, status: 'IN_STAY')];
+    final app = await _open(tester, server);
+    await _ask(app, '301', 'Bắt đầu dọn');
+    server.markByOther(11, 'CLEAN');
+    await _press(app, 'Bắt đầu dọn');
+    expect(server.commands.single.status, 200);
+    expect(_on('301', 'Đang dọn'), findsNothing);
+    server.checkOut(late);
+    await _autoReload(app);
+    expect(_on('301', 'Bẩn'), findsOneWidget);
+    expect(_on('301', 'Đang dọn'), findsNothing);
+    expect(_on('301', 'Bắt đầu dọn'), findsOneWidget);
+  });
+
+  qaTest('D7: hoàn tác trả phòng khi đang dọn, báo sạch, trả lại thì Bẩn', (
+    tester,
+  ) async {
+    final server = _server();
+    final app = await _open(tester, server);
+    await _ask(app, '301', 'Bắt đầu dọn');
+    await _press(app, 'Bắt đầu dọn');
+    server.undoCheckOut(_order301);
+    await _autoReload(app);
+    _expectCleaning('301');
+    await _ask(app, '301', 'Đã dọn xong');
+    await _press(app, 'Đã dọn xong');
+    server.checkOut(_order301);
+    await _autoReload(app);
+    expect(_on('301', 'Bẩn'), findsOneWidget);
+    expect(_on('301', 'Đang dọn'), findsNothing);
+    expect(_on('301', 'Bắt đầu dọn'), findsOneWidget);
+  });
+
+  qaTest('D7: trả phòng ngược thứ tự: báo sạch đóng cả hai Dọn trả', (
+    tester,
+  ) async {
+    final server = _server()
+      ..bookings = [
+        QaBooking(
+          1,
+          11,
+          checkIn: _days(-1),
+          checkOut: _passed(0.3),
+          status: 'COMPLETED',
+          // Lễ tân bấm trả khách này sau cùng
+          actualOut: _passed(0.9),
+        ),
+        _out(2, 11, at: 0.6),
+      ];
+    final app = await _open(tester, server);
+    await _ask(app, '301', 'Bắt đầu dọn');
+    await _press(app, 'Bắt đầu dọn');
+    expect(server.commands.single.path, '/api/orders/2/cleaning-task');
+    await _ask(app, '301', 'Đã dọn xong');
+    await _press(app, 'Đã dọn xong');
+    server.markByOther(11, 'DIRTY');
+    await _autoReload(app);
+    expect(_on('301', 'Bẩn'), findsOneWidget);
+    expect(_on('301', 'Đang dọn'), findsNothing);
   });
 
   group('D8: nhiều việc cùng phòng, chỉ một lệnh,', () {

@@ -30,7 +30,7 @@ class RoomEntry {
     bool canStart = true,
   }) {
     final out = roomOutOf(room, rows, now);
-    final work = roomWorkOf(tasks);
+    final work = roomWorkOf(tasks, now);
     final state = roomStateOf(room, out, cleaning: work.cleaning);
     final cleanerName = work.cleanerName;
     return RoomEntry(

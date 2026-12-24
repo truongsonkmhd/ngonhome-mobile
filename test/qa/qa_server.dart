@@ -468,14 +468,33 @@ class QaServer extends http.BaseClient {
     order.status = 'IN_STAY';
   }
 
-  /// Lễ tân trả phòng cho khách (StayService): phòng sang Bẩn.
+  /// Lễ tân trả phòng cho khách (StayService): phòng sang Bẩn. Dọn trả bắt đầu
+  /// trễ, khi phòng đã được báo sạch sau giờ trả, thì về chờ.
   void checkOut(int code) {
     final order = booking(code);
     if (order.status != 'IN_STAY') throw StateError('Không trả phòng được.');
     order
       ..status = 'COMPLETED'
       ..actualOut = _seconds(wallClock());
-    _setRoom(room(order.roomId), 'DIRTY', 'le.tan');
+    final place = room(order.roomId);
+    final row = taskOf(code, 'CHECKOUT');
+    final changedAt = place.changedAt;
+    if (row?.status == 'IN_PROGRESS' &&
+        place.status == 'CLEAN' &&
+        changedAt != null &&
+        !changedAt.isBefore(order.checkOut)) {
+      _writeRow(row!, 'PENDING', 'le.tan');
+    }
+    _setRoom(place, 'DIRTY', 'le.tan');
+  }
+
+  /// Lễ tân hoàn tác trả phòng: phòng giữ nguyên trạng thái.
+  void undoCheckOut(int code) {
+    final order = booking(code);
+    if (order.status != 'COMPLETED') throw StateError('Không hoàn tác được.');
+    order
+      ..status = 'IN_STAY'
+      ..actualOut = null;
   }
 
   /// Mọi access token đang có hết hạn ngay, phiên vẫn sống.
@@ -1396,8 +1415,10 @@ class QaServer extends http.BaseClient {
     ));
   }
 
-  /// closeCleaningTask: Dọn trả của lần trả gần nhất (không lọc ngày), Dọn nhận
-  /// hôm nay của đơn chưa nhận phòng, Phát sinh và Kiểm tra hôm nay.
+  /// closeCleaningTask: đóng Dọn trả của mọi đơn đã trả (chỉ đơn trả gần nhất
+  /// được tạo dòng mới, không lọc ngày), Dọn nhận hôm nay của đơn chưa nhận
+  /// phòng, Phát sinh và Kiểm tra hôm nay. Dọn trả đang làm của đơn chưa trả
+  /// phòng thì về chờ.
   void _closeTasks(int roomId, String by) {
     final today = qaDay(wallClock());
     void close(int code, String type) {
@@ -1413,6 +1434,16 @@ class QaServer extends http.BaseClient {
     final out = here.where((b) => b.status == 'COMPLETED').toList()
       ..sort((a, b) => b.actualOut!.compareTo(a.actualOut!));
     if (out.isNotEmpty) close(out.first.code, 'CHECKOUT');
+    for (final b in here) {
+      final row = taskOf(b.code, 'CHECKOUT');
+      if (row == null) continue;
+      if (b.status == 'COMPLETED' && _isOpen(row)) {
+        _writeRow(row, 'DONE', by);
+      } else if ((b.status == 'NEW' || b.status == 'IN_STAY') &&
+          row.status == 'IN_PROGRESS') {
+        _writeRow(row, 'PENDING', by);
+      }
+    }
     for (final b in here) {
       if (b.status == 'NEW' && qaDay(b.checkIn) == today) {
         close(b.code, 'ARRIVAL');

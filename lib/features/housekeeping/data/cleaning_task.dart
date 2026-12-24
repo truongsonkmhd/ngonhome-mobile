@@ -62,6 +62,7 @@ class CleaningTask {
     this.note,
     required this.version,
     this.orderStatus,
+    this.checkOutAt,
   });
 
   factory CleaningTask.fromJson(JsonObject o) {
@@ -85,6 +86,7 @@ class CleaningTask {
       note: o.optional<String>('note'),
       version: o.required<int>('version'),
       orderStatus: o.optional<String>('orderStatus'),
+      checkOutAt: o.optionalInstant('checkOutAt'),
     );
   }
 
@@ -110,6 +112,9 @@ class CleaningTask {
   final String? note;
   final int version;
   final String? orderStatus;
+
+  /// Giờ trả hẹn trên đơn, null khi việc tạo tay.
+  final DateTime? checkOutAt;
 }
 
 /// [startable] là việc duy nhất để gửi khi bấm "Bắt đầu dọn"; null khi không có
@@ -120,8 +125,9 @@ typedef RoomWork = ({
   CleaningTask? startable,
 });
 
-/// Gộp các việc hôm nay của một phòng, theo toWorkItems của web.
-RoomWork roomWorkOf(Iterable<CleaningTask> tasksOfRoom) {
+/// Gộp các việc hôm nay của một phòng, theo toWorkItems của web. Khác web: qua
+/// giờ trả mà đơn chưa được bấm trả phòng vẫn bắt đầu dọn được.
+RoomWork roomWorkOf(Iterable<CleaningTask> tasksOfRoom, DateTime now) {
   final items = _workItems(tasksOfRoom.toList());
   final active = [
     for (final item in items)
@@ -141,7 +147,7 @@ RoomWork roomWorkOf(Iterable<CleaningTask> tasksOfRoom) {
   final candidates = [
     for (final item in items)
       if (_combined(item) == CleaningTaskStatus.pending &&
-          !_waitingCheckout(item.first))
+          !_waitingCheckout(item.first, now))
         for (final task in item)
           if (task.status == CleaningTaskStatus.pending) task,
   ];
@@ -206,17 +212,30 @@ CleaningTaskStatus _combined(List<CleaningTask> item) => item
       orElse: () => CleaningTaskStatus.done,
     );
 
-/// Khách của đơn chưa trả phòng.
-bool _waitingCheckout(CleaningTask task) =>
+/// Khách của đơn còn ở. Qua giờ trả thì coi như đã đi, dù lễ tân chưa bấm.
+bool _waitingCheckout(CleaningTask task, DateTime now) =>
     task.type == CleaningTaskType.checkout &&
     task.orderCode != null &&
-    task.orderStatus != 'COMPLETED';
+    switch (task.orderStatus) {
+      'COMPLETED' => false,
+      // Giờ của việc có thể đã bị ghim, giờ trên đơn mới là giờ khách đi
+      'NEW' || 'IN_STAY' => now.isBefore(task.checkOutAt ?? task.scheduledAt),
+      _ => true,
+    };
 
 /// Ưu tiên việc mà báo sạch thường đóng. [tasks] xếp theo giờ.
 CleaningTask? _pick(List<CleaningTask> tasks) {
   Iterable<CleaningTask> of(CleaningTaskType type) =>
       tasks.where((task) => task.type == type);
-  return of(CleaningTaskType.checkout).lastOrNull ??
+  // Đơn trong ngày chưa ai bấm nhận phòng: Dọn nhận đóng được khi báo sạch,
+  // Dọn trả thì chưa
+  bool hasArrival(CleaningTask checkout) =>
+      checkout.orderStatus == 'NEW' &&
+      of(CleaningTaskType.arrival)
+          .any((arrival) => arrival.orderCode == checkout.orderCode);
+  return of(CleaningTaskType.checkout)
+          .where((task) => !hasArrival(task))
+          .lastOrNull ??
       of(CleaningTaskType.arrival).firstOrNull ??
       of(CleaningTaskType.other).firstOrNull ??
       of(CleaningTaskType.inspect).firstOrNull ??

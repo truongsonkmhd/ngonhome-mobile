@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/time/vietnam_time.dart';
+import '../../../core/ui/state_widgets.dart';
 import '../../orders/data/order.dart';
 import '../../orders/ui/order_widgets.dart';
 import '../data/room_calendar.dart';
@@ -57,7 +58,7 @@ class RoomDayCard extends StatelessWidget {
                         _Housekeeping(status: room.housekeepingStatus),
                       ],
                     ),
-                    if (typeName != null) OrderMutedText(typeName),
+                    if (typeName != null) MutedText(typeName),
                     if (room.salesSuspended)
                       const _Line(
                         icon: Icons.block,
@@ -296,7 +297,7 @@ class _LockRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (note != null && note.isNotEmpty) Text(note),
-                OrderMutedText(
+                MutedText(
                   'Khoá từ ${formatVietnamDateTime(lock.startsAt)} đến '
                   '${formatVietnamDateTime(lock.endsAt)}',
                 ),
@@ -348,9 +349,9 @@ class _OrderRow extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: OrderStatusBadge(statusCode: order.statusCode),
           ),
-          if (lastRoom != null) OrderMutedText('Trước ở phòng $lastRoom'),
-          OrderMutedText('Nhận ${formatVietnamDateTime(order.checkInAt)}'),
-          OrderMutedText('Trả ${formatVietnamDateTime(order.checkOutAt)}'),
+          if (lastRoom != null) MutedText('Trước ở phòng $lastRoom'),
+          MutedText('Nhận ${formatVietnamDateTime(order.checkInAt)}'),
+          MutedText('Trả ${formatVietnamDateTime(order.checkOutAt)}'),
           if (money != null) Text('${money.label}: ${money.value}'),
         ],
       ),
@@ -421,7 +422,7 @@ class _DayBar extends StatelessWidget {
       Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          for (final hour in const [0, 6, 12, 18, 24]) OrderMutedText('$hour'),
+          for (final hour in const [0, 6, 12, 18, 24]) MutedText('$hour'),
         ],
       ),
     ],

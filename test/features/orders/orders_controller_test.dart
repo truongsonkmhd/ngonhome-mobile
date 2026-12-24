@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngonhome_mobile/core/api/api_error.dart';
+import 'package:ngonhome_mobile/core/paged_controller.dart';
 import 'package:ngonhome_mobile/features/checkout_schedule/data/checkout_schedule.dart';
 import 'package:ngonhome_mobile/features/orders/data/order.dart';
 import 'package:ngonhome_mobile/features/orders/data/order_repository.dart';
@@ -53,7 +54,7 @@ void main() {
   test('D8: trang kế luôn gồm dòng cuối đang có, thêm ít nhất một phần, không '
       'quá giới hạn máy chủ', () {
     for (var loaded = 1; loaded <= 5000; loaded++) {
-      final (:page, :size) = nextOrderPage(loaded);
+      final (:page, :size) = nextPage(loaded);
       final offset = page * size;
       expect(size, inInclusiveRange(20, 100), reason: '$loaded');
       expect(offset, lessThan(loaded), reason: '$loaded');

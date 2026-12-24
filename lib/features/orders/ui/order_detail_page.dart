@@ -194,7 +194,7 @@ class _DetailPanelState extends State<_DetailPanel>
         child: OrderStatusBadge(statusCode: order.statusCode),
       ),
       const SizedBox(height: 4),
-      OrderMutedText('Cập nhật lúc ${formatVietnamTime(loadedAt)}'),
+      MutedText('Cập nhật lúc ${formatVietnamTime(loadedAt)}'),
       const SizedBox(height: 12),
       if (money != null) _money(money),
       _guest(detail),
@@ -204,7 +204,7 @@ class _DetailPanelState extends State<_DetailPanel>
         _Section(
           title: 'Thanh toán',
           children: payments.isEmpty
-              ? const [OrderMutedText('Chưa có khoản thanh toán')]
+              ? const [MutedText('Chưa có khoản thanh toán')]
               : [
                   for (final (i, p) in payments.indexed) ...[
                     if (i > 0) const Divider(),
@@ -220,7 +220,7 @@ class _DetailPanelState extends State<_DetailPanel>
         _Section(
           title: 'Dịch vụ',
           children: serviceLines.isEmpty
-              ? const [OrderMutedText('Chưa có dịch vụ')]
+              ? const [MutedText('Chưa có dịch vụ')]
               : [
                   for (final (i, line) in serviceLines.indexed) ...[
                     if (i > 0) const Divider(),
@@ -360,7 +360,7 @@ class _Fact extends StatelessWidget {
       alignment: WrapAlignment.spaceBetween,
       spacing: 12,
       children: [
-        OrderMutedText(label),
+        MutedText(label),
         Text(
           value,
           style: strong
@@ -405,10 +405,10 @@ class _PaymentRow extends StatelessWidget {
       spacing: 4,
       children: [
         _Fact('$kind · khoản ${p.id}', formatDong(p.amount), strong: true),
-        OrderMutedText(
+        MutedText(
           '${p.methodName}, nhận ${formatVietnamDateTime(p.receivedAt)}',
         ),
-        OrderMutedText(
+        MutedText(
           'Ghi bởi ${_actor(p.recordedBy)} lúc '
           '${formatVietnamDateTime(p.recordedAt)}',
         ),
@@ -457,7 +457,7 @@ class _ServiceRow extends StatelessWidget {
           formatDong(line.lineTotal),
           strong: !line.deleted,
         ),
-        OrderMutedText(
+        MutedText(
           'Đơn giá ${formatDong(line.unitPrice)}, '
           'ngày ${formatDateDisplay(line.serviceDate)}, '
           'ghi bởi ${_actor(line.createdBy)}',

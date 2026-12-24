@@ -43,6 +43,9 @@ class SessionController extends ChangeNotifier implements SessionTokens {
   /// Tăng mỗi lần nhận cặp token mới, để lần làm mới cũ không ghi đè.
   int _tokenVersion = 0;
 
+  /// Tăng mỗi lần hỏi người dùng, để câu trả lời cũ về muộn không ghi đè.
+  int _userRequest = 0;
+
   Future<void>? _starting;
   Future<void>? _loggingIn;
   Future<void>? _loggingOut;
@@ -265,6 +268,7 @@ class SessionController extends ChangeNotifier implements SessionTokens {
 
   Future<void> _loadUser() async {
     final epoch = _epoch;
+    _userRequest++;
     final CurrentUser me;
     try {
       me = await _auth.me();
@@ -286,6 +290,31 @@ class SessionController extends ChangeNotifier implements SessionTokens {
         ? SessionStatus.mustChangePassword
         : SessionStatus.signedIn;
     _notify();
+  }
+
+  /// Đọc lại quyền từ máy chủ, dùng trước khi gọi API mà máy chủ không tự chặn
+  /// đủ theo quyền. Sửa quyền của một vai trò thì phiên vẫn sống nên app không
+  /// tự biết. Ném khi không đọc được.
+  Future<Set<String>> reloadPermissions() async {
+    final epoch = _epoch;
+    final request = ++_userRequest;
+    final me = await _auth.me();
+    if (epoch != _epoch) throw const ApiException.sessionChanged();
+    if (request != _userRequest) {
+      // Đã có lần hỏi mới hơn: không ghi, và chỉ nhận quyền cả hai cùng có
+      return me.permissions.intersection(_user?.permissions ?? const {});
+    }
+    if (me.mustChangePassword) {
+      onPasswordChangeRequired();
+      throw const ApiException.sessionChanged();
+    }
+    final old = _user;
+    if (_status == SessionStatus.signedIn &&
+        (old == null || !setEquals(old.permissions, me.permissions))) {
+      _user = me;
+      _notify();
+    }
+    return me.permissions;
   }
 
   void _failStart(Object error) {

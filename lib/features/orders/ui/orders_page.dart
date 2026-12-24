@@ -1,14 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../app/theme.dart';
 import '../../../core/session/session_controller.dart';
 import '../../../core/time/vietnam_time.dart';
 import '../../../core/ui/account_menu.dart';
 import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/facility_button.dart';
+import '../../../core/ui/guest_search_box.dart';
+import '../../../core/ui/paged_list_view.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
@@ -63,13 +62,8 @@ class OrdersPage extends StatelessWidget {
               now: now,
             ),
           )
-        : const Center(
-            child: SingleChildScrollView(
-              child: StateMessage(
-                icon: Icons.lock_outline,
-                title: 'Tài khoản của bạn chưa được xem đơn đặt phòng',
-              ),
-            ),
+        : const NotAllowedMessage(
+            'Tài khoản của bạn chưa được xem đơn đặt phòng',
           ),
   );
 }
@@ -140,32 +134,10 @@ class _OrdersPanelState extends State<_OrdersPanel>
     super.dispose();
   }
 
-  void _search() {
-    // Bỏ hẳn khỏi ô tìm; chỉ bỏ ở phạm vi thì Back từ chi tiết lại bật bàn phím
-    FocusManager.instance.primaryFocus?.unfocus();
-    final c = _controller;
-    final filter = c.filter.copyWith(keyword: _keyword.text.trim());
-    if (filter != c.filter) {
-      c.setFilter(filter);
-    } else if (c.error != null) {
-      c.retry();
-    } else {
-      unawaited(c.refresh());
-    }
-  }
-
   /// Đổi bộ lọc thì áp dụng luôn chữ đang có trong ô, để danh sách luôn khớp
   /// với những gì thấy trên màn.
   void _filter(OrderQuery filter) =>
       _controller.setFilter(filter.copyWith(keyword: _keyword.text.trim()));
-
-  /// Xoá trắng ô tìm là bỏ từ khoá ngay, không để danh sách còn lọc theo chữ
-  /// không còn trên màn.
-  void _keywordChanged(String text) {
-    if (text.isEmpty) {
-      _controller.setFilter(_controller.filter.copyWith(keyword: ''));
-    }
-  }
 
   void _clearFilter() {
     _keyword.clear();
@@ -177,162 +149,33 @@ class _OrdersPanelState extends State<_OrdersPanel>
     listenable: _controller,
     builder: (context, _) {
       final c = _controller;
-      final staleSince = c.staleSince;
-      final items = c.items ?? const <OrderSummary>[];
-      return SafeArea(
-        top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (staleSince != null) StaleBanner(since: staleSince),
-            if (c.changedWhilePaging)
-              const WarningBanner(
-                text: 'Danh sách vừa thay đổi nên đã được tải lại từ đầu',
-              ),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: c.refresh,
-                child: CustomScrollView(
-                  // Rỗng hay lỗi vẫn kéo xuống để tải lại được
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.all(16),
-                      sliver: SliverToBoxAdapter(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: 12,
-                          children: [
-                            _SearchBox(
-                              text: _keyword,
-                              canSearchPhone: c.access.contact,
-                              onChanged: _keywordChanged,
-                              onSearch: _search,
-                            ),
-                            _Filters(controller: c, onChanged: _filter),
-                            ..._state(c),
-                          ],
-                        ),
-                      ),
-                    ),
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverList.builder(
-                        itemCount: items.length,
-                        itemBuilder: (_, i) => OrderCard(
-                          key: ValueKey(items[i].code),
-                          order: items[i],
-                          facilityName: c.knownFacilityName(
-                            items[i].facilityId,
-                          ),
-                          onOpen: () => widget.onOpen(items[i].code),
-                        ),
-                      ),
-                    ),
-                    if (items.isNotEmpty)
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        sliver: SliverToBoxAdapter(child: _More(controller: c)),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+      return PagedListView(
+        controller: c,
+        unit: 'đơn',
+        header: [
+          GuestSearchBox(
+            text: _keyword,
+            label: 'Tìm đơn',
+            helper: c.access.contact
+                ? 'Mã đơn, tên khách, số điện thoại'
+                : 'Mã đơn, tên khách',
+            onCleared: () => c.setFilter(c.filter.copyWith(keyword: '')),
+            onSearch: () =>
+                c.search(c.filter.copyWith(keyword: _keyword.text.trim())),
+          ),
+          _Filters(controller: c, onChanged: _filter),
+        ],
+        emptyIcon: Icons.receipt_long_outlined,
+        emptyTitle: 'Không có đơn nào',
+        onClearFilter: c.filter.isEmpty ? null : _clearFilter,
+        itemBuilder: (order) => OrderCard(
+          key: ValueKey(order.code),
+          order: order,
+          facilityName: c.knownFacilityName(order.facilityId),
+          onOpen: () => widget.onOpen(order.code),
         ),
       );
     },
-  );
-
-  /// Phần giữa bộ lọc và danh sách.
-  List<Widget> _state(OrdersController c) {
-    final error = c.error;
-    if (error != null) {
-      return [
-        StateMessage(
-          icon: Icons.error_outline,
-          title: error,
-          action: OutlinedButton(
-            onPressed: c.retry,
-            child: const Text('Thử lại'),
-          ),
-        ),
-      ];
-    }
-    final items = c.items;
-    final loadedAt = c.loadedAt;
-    if (items == null || loadedAt == null) {
-      return const [ListSkeleton(label: 'Đang tải đơn')];
-    }
-    if (items.isEmpty) {
-      return [
-        StateMessage(
-          icon: Icons.receipt_long_outlined,
-          title: 'Không có đơn nào',
-          detail: c.filter.isEmpty
-              ? null
-              : 'Đổi bộ lọc hoặc từ khoá rồi tìm lại.',
-          action: c.filter.isEmpty
-              ? null
-              : OutlinedButton(
-                  onPressed: _clearFilter,
-                  child: const Text('Bỏ hết bộ lọc'),
-                ),
-        ),
-      ];
-    }
-    return [
-      Semantics(
-        liveRegion: true,
-        child: OrderMutedText(
-          '${c.total} đơn, cập nhật lúc ${formatVietnamTime(loadedAt)}',
-        ),
-      ),
-    ];
-  }
-}
-
-/// Ô tìm. Chỉ gửi khi bấm tìm, và tắt mọi chỗ bàn phím có thể nhớ chữ đã gõ, vì
-/// đó có thể là tên hay số điện thoại khách.
-class _SearchBox extends StatelessWidget {
-  const _SearchBox({
-    required this.text,
-    required this.canSearchPhone,
-    required this.onChanged,
-    required this.onSearch,
-  });
-
-  final TextEditingController text;
-  final bool canSearchPhone;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onSearch;
-
-  @override
-  Widget build(BuildContext context) => TextField(
-    controller: text,
-    maxLength: 100,
-    textInputAction: TextInputAction.search,
-    onChanged: onChanged,
-    onSubmitted: (_) => onSearch(),
-    autocorrect: false,
-    // Không tắt enableSuggestions: Android sẽ coi như ô mật khẩu, bàn phím có thể
-    // không ghép dấu Telex, VNI
-    enableIMEPersonalizedLearning: false,
-    // Danh sách rỗng vẫn để dịch vụ tự điền đọc ô này, chỉ null mới tắt
-    autofillHints: null,
-    decoration: InputDecoration(
-      labelText: 'Tìm đơn',
-      helperText: canSearchPhone
-          ? 'Mã đơn, tên khách, số điện thoại'
-          : 'Mã đơn, tên khách',
-      helperMaxLines: 3,
-      counterText: '',
-      suffixIcon: IconButton(
-        tooltip: 'Tìm',
-        onPressed: onSearch,
-        icon: const Icon(Icons.search),
-      ),
-    ),
   );
 }
 
@@ -442,40 +285,6 @@ class _DateChip extends StatelessWidget {
       onPressed: () => _pick(context),
       onDeleted: date == null ? null : () => onChanged(null),
       deleteButtonTooltipMessage: 'Bỏ lọc ${label.toLowerCase()}',
-    );
-  }
-}
-
-/// Cuối danh sách: đang hiện bao nhiêu, tải thêm.
-class _More extends StatelessWidget {
-  const _More({required this.controller});
-
-  final OrdersController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final shown = c.items?.length ?? 0;
-    final moreError = c.moreError;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
-      children: [
-        if (c.hasMore) OrderMutedText('Đang hiện $shown trên ${c.total} đơn'),
-        if (moreError != null)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              moreError,
-              style: const TextStyle(color: AppColors.errorText),
-            ),
-          ),
-        if (c.hasMore)
-          OutlinedButton(
-            onPressed: c.loadingMore || c.loading ? null : c.loadMore,
-            child: Text(c.loadingMore ? 'Đang tải…' : 'Xem thêm đơn'),
-          ),
-      ],
     );
   }
 }

@@ -10,7 +10,6 @@ import '../../../core/ui/facility_button.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
-import '../../orders/ui/order_widgets.dart';
 import '../data/room_calendar.dart';
 import '../data/room_calendar_repository.dart';
 import 'day_plan.dart';
@@ -267,10 +266,10 @@ class _CalendarPanelState extends State<_CalendarPanel>
       ];
     }
     return [
-      OrderMutedText(
+      MutedText(
         'Cập nhật lúc ${formatVietnamTime(loadedAt)}, tự tải lại mỗi 30 giây',
       ),
-      const OrderMutedText(
+      const MutedText(
         'Khoảng trống chưa trừ giờ dọn sau khách. Khách ở quá giờ trả từ hôm '
         'trước không hiện ở đây.',
       ),

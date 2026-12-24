@@ -5,8 +5,8 @@
 // BookingQueryService, PricingService, và gợi ý, báo giá, ảnh phòng của
 // GuestMessageService, VietQr, RoomProfileService, và DashboardService,
 // AlertService, và OrderReader, OrderModels.forCaller, StayController,
-// BillFileService, và BookingQueryService.calendar. Không dùng lại đồ giả của
-// các test khác.
+// BillFileService, và BookingQueryService.calendar, và CustomerService.search,
+// CustomerStayService. Không dùng lại đồ giả của các test khác.
 // Không dựng: phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
 // thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
 // Đơn chưa xếp phòng chỉ có ở Tổng quan, Cảnh báo và Lịch phòng.
@@ -195,6 +195,7 @@ class QaBooking {
     this.bufferMinutes = 30,
     this.imported = false,
     this.pastCheckout = false,
+    this.customerId,
   }) : systemPrice = systemPrice ?? roomCharge,
        checkIn = _seconds(checkIn),
        checkOut = _seconds(checkOut),
@@ -244,6 +245,9 @@ class QaBooking {
   /// Cột past_checkout: lúc nhập đã quá ngày trả mà GoHost còn ghi đang ở.
   final bool pastCheckout;
 
+  /// Hồ sơ [QaCustomer]. Để trống thì đơn không thuộc hồ sơ nào đã dựng.
+  final int? customerId;
+
   /// Hết khoảng occupancy, không tính lúc này.
   DateTime get occupiedUntil => checkOut.add(Duration(minutes: bufferMinutes));
 
@@ -275,6 +279,25 @@ class QaBooking {
 
   bool get _closed => status == 'CANCELLED' || status == 'NO_SHOW';
   bool get _open => status == 'NEW' || status == 'IN_STAY';
+}
+
+/// Một hồ sơ khách, bảng customer.
+class QaCustomer {
+  QaCustomer(
+    this.id,
+    this.name, {
+    this.phone,
+    this.contactChannel,
+    this.note,
+    this.deleted = false,
+  });
+
+  final int id;
+  String name;
+  final String? phone;
+  final String? contactChannel;
+  final String? note;
+  bool deleted;
 }
 
 /// Một dòng payment. Hoàn và đảo có [amount] âm, như cơ sở dữ liệu.
@@ -620,6 +643,7 @@ class QaServer extends http.BaseClient {
   DateTime Function() wallClock = DateTime.now;
 
   List<QaBooking> bookings = [];
+  List<QaCustomer> customers = [];
 
   /// Chỉ các dòng đã có trong bảng cleaning_task.
   List<QaTask> tasks = [];
@@ -720,6 +744,10 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get overdues => to('/api/orders/overdue');
   Iterable<QaCall> get orderDetails =>
       calls.where((c) => RegExp(r'^/api/orders/\d+$').hasMatch(c.path));
+  Iterable<QaCall> get customerLists => to('/api/customers');
+  Iterable<QaCall> get customerStays => calls.where(
+    (c) => RegExp(r'^/api/customers/\d+/stays$').hasMatch(c.path),
+  );
   Iterable<QaCall> get billCalls =>
       calls.where((c) => c.path.startsWith('/api/bill-files/'));
   Iterable<QaCall> get suggests => to('/api/room-suggestions');
@@ -966,6 +994,8 @@ class QaServer extends http.BaseClient {
         return _calendar(user, call);
       case 'GET /api/orders':
         return _orderList(user, call);
+      case 'GET /api/customers':
+        return _customerList(user, call);
       case 'GET /api/orders/overdue':
         return _forFacility(user, call, (id) => _overdue(user, id));
       case 'GET /api/service-items':
@@ -989,8 +1019,10 @@ class QaServer extends http.BaseClient {
     final order = idIn(r'/api/orders/(\d+)/cleaning-task');
     final task = idIn(r'/api/cleaning-tasks/(\d+)');
     final detail = idIn(r'/api/orders/(\d+)');
+    final stays = idIn(r'/api/customers/(\d+)/stays');
     return switch (call.method) {
       'GET' when detail != null => _orderDetail(user, detail),
+      'GET' when stays != null => _customerStays(user, stays),
       'PUT' when status != null => _setStatus(user, status, call),
       'PUT' when food != null => _reportFood(user, food, call),
       'DELETE' when food != null => _clearFood(user, food, call),
@@ -1471,6 +1503,132 @@ class QaServer extends http.BaseClient {
     ].firstWhere((c) => c != 0, orElse: () => 0);
   }
 
+  /// SORTS['checkInAt'].
+  static int _byCheckIn(QaBooking a, QaBooking b) {
+    final by = a.checkIn.compareTo(b.checkIn);
+    return by != 0 ? by : a.code.compareTo(b.code);
+  }
+
+  /// Số điện thoại chuẩn hoá: bỏ dấu cách, chấm, ngoặc, gạch; +84 thành 0.
+  static String _digits(String text) => text
+      .replaceAll(RegExp(r'[\s.()-]'), '')
+      .replaceFirst(RegExp(r'^\+84'), '0');
+
+  /// CustomerController.search, CustomerService.search. Chỉ đòi booking.view:
+  /// thiếu guest.contact_view thì mất đúng số điện thoại, còn tên, kênh liên hệ,
+  /// ghi chú vẫn trả.
+  _Reply _customerList(QaUser user, QaCall call) {
+    if (!user.permissions.contains(permBooking)) return _forbidden;
+    final query = call.query;
+    if (!const {'q', 'page', 'size'}.containsAll(query.keys)) {
+      throw UnimplementedError('QaServer chưa dựng: ${query.keys}');
+    }
+    for (final name in ['page', 'size']) {
+      final raw = query[name] ?? '';
+      if (raw.isNotEmpty && int.tryParse(raw) == null) return _badRequest;
+    }
+    final q = query['q'] ?? '';
+    if (q.length > 100) {
+      return _invalidParam('Từ khoá tìm khách tối đa 100 ký tự.');
+    }
+    final page = int.tryParse(query['page'] ?? '') ?? 0;
+    final size = int.tryParse(query['size'] ?? '') ?? 20;
+    if (page < 0 || size < 1 || size > 100) {
+      return _invalidParam('Trang bắt đầu từ 0, mỗi trang từ 1 đến 100 dòng.');
+    }
+    final contact = user.permissions.contains(permContact);
+    final term = q.trim();
+    final digits = _digits(term);
+    final byPhone = contact && RegExp(r'^[0-9]{2,15}$').hasMatch(digits);
+    final rows =
+        [
+          for (final c in customers)
+            if (!c.deleted &&
+                (term.isEmpty ||
+                    _fold(c.name).contains(_fold(term)) ||
+                    byPhone && _digits(c.phone ?? '').startsWith(digits)))
+              c,
+        ]..sort((a, b) {
+          // Không từ khoá: mới nhất trước. Có từ khoá: theo tên bỏ dấu
+          if (term.isEmpty) return b.id.compareTo(a.id);
+          final by = _fold(a.name).compareTo(_fold(b.name));
+          return by != 0 ? by : a.id.compareTo(b.id);
+        });
+    return _Reply(200, {
+      'items': [
+        for (final c in rows.skip(page * size).take(size))
+          {
+            'id': c.id,
+            'name': c.name,
+            'phone': contact || leakContact ? c.phone : null,
+            'contactChannel': c.contactChannel,
+            'note': c.note,
+            'existing': false,
+            'version': 0,
+          },
+      ],
+      'page': page,
+      'size': size,
+      'total': rows.length,
+    });
+  }
+
+  /// ReportController.customerStays, CustomerStayService.get. Cũng chỉ đòi
+  /// booking.view. NON_NULL: thiếu money.view thì vắng hẳn các trường tiền.
+  _Reply _customerStays(QaUser user, int id) {
+    if (!user.permissions.contains(permBooking)) return _forbidden;
+    final customer = customers
+        .where((c) => c.id == id && !c.deleted)
+        .firstOrNull;
+    if (customer == null) {
+      return _error(404, 'NOT_FOUND', 'Không tìm thấy khách.');
+    }
+    final money = _seesMoney(user);
+    final all = [
+      for (final b in bookings)
+        if (b.customerId == id) b,
+    ]..sort((a, b) => _byCheckIn(b, a));
+    final live = [
+      for (final b in all)
+        if (!b._closed) b,
+    ];
+    int paid(QaBooking b) => b._money['paid']! - b._money['refunded']!;
+    return _Reply(200, {
+      'customerId': id,
+      'customerName': customer.name,
+      'note': customer.note,
+      'summary': {
+        'orderCount': all.length,
+        'completedCount': all.where((b) => b.status == 'COMPLETED').length,
+        'cancelledCount': all.length - live.length,
+        if (live.isNotEmpty) ...{
+          'firstCheckInAt': qaInstant(live.last.checkIn),
+          'lastCheckInAt': qaInstant(live.first.checkIn),
+        },
+        if (money) 'totalSpent': live.fold(0, (sum, b) => sum + paid(b)),
+      },
+      'items': [
+        for (final b in all.take(100))
+          {
+            'code': b.code,
+            'facilityName': facilities.singleWhere(
+              (f) => f['id'] == room(b.roomId).facilityId,
+            )['name'],
+            'roomCode': room(b.roomId).code,
+            'sourceName': 'Nguồn mẫu',
+            'checkInAt': qaInstant(b.checkIn),
+            'checkOutAt': qaInstant(b.checkOut),
+            'status': b.status,
+            if (money) ...{
+              'orderTotal': b._money['orderTotal'],
+              'paid': paid(b),
+              'balance': b.balance,
+            },
+          },
+      ],
+    });
+  }
+
   /// OrderController.list, OrderReader.list.
   _Reply _orderList(QaUser user, QaCall call) {
     if (!user.permissions.contains(permBooking)) return _forbidden;
@@ -1479,7 +1637,12 @@ class QaServer extends http.BaseClient {
       ...{'q', 'facilityId', 'status', 'balance', 'sort', 'page', 'size'},
       ...{'checkInFrom', 'checkInTo', 'checkOutFrom', 'checkOutTo'},
     };
-    if (!known.containsAll(query.keys) || query['sort'] != 'upcoming') {
+    final sorts = <String, int Function(QaBooking a, QaBooking b)>{
+      'upcoming': _upcoming,
+      'checkInAt': _byCheckIn,
+    };
+    final sort = sorts[query['sort']];
+    if (!known.containsAll(query.keys) || sort == null) {
       throw UnimplementedError('QaServer chưa dựng: ${query.keys}');
     }
     for (final name in ['facilityId', 'page', 'size']) {
@@ -1507,9 +1670,13 @@ class QaServer extends http.BaseClient {
     }
     final q = query['q'] ?? '';
     if (q.length > 100) return _invalidParam('Từ khoá tối đa 100 ký tự.');
-    final status = query['status'];
+    // List<String> của Spring: tách theo dấu phẩy
+    final status = [
+      if (query['status'] case final raw? when raw.isNotEmpty)
+        for (final s in raw.split(',')) s.trim(),
+    ];
     const statuses = ['NEW', 'IN_STAY', 'COMPLETED', 'CANCELLED', 'NO_SHOW'];
-    if (status != null && !statuses.contains(status)) {
+    if (!status.every(statuses.contains)) {
       return _invalidParam('Trạng thái chỉ nhận: ${statuses.join(', ')}.');
     }
     final balance = query['balance'];
@@ -1518,10 +1685,7 @@ class QaServer extends http.BaseClient {
     }
     final facilityId = number('facilityId');
     final contact = user.permissions.contains(permContact);
-    String digitsOf(String text) => text
-        .replaceAll(RegExp(r'[\s.()-]'), '')
-        .replaceFirst(RegExp(r'^\+84'), '0');
-    final digits = digitsOf(q.trim());
+    final digits = _digits(q.trim());
     final isNumber = RegExp(r'^[0-9]{1,18}$').hasMatch(digits);
     bool found(QaBooking b) =>
         q.trim().isEmpty ||
@@ -1530,7 +1694,7 @@ class QaServer extends http.BaseClient {
         isNumber &&
             contact &&
             digits.length >= 3 &&
-            digitsOf(b.phone ?? '').startsWith(digits);
+            _digits(b.phone ?? '').startsWith(digits);
     // Nửa mở [từ, tới)
     bool within(DateTime at, String name) {
       final from = times['${name}From'];
@@ -1543,13 +1707,13 @@ class QaServer extends http.BaseClient {
       for (final b in bookings)
         if (found(b) &&
             (facilityId == null || room(b.roomId).facilityId == facilityId) &&
-            (status == null || b.status == status) &&
+            (status.isEmpty || status.contains(b.status)) &&
             within(b.checkIn, 'checkIn') &&
             within(b.checkOut, 'checkOut') &&
             // Không xét money.view, đúng như máy chủ
             (balance == null || (b.balance != 0) == (balance == 'OUTSTANDING')))
           b,
-    ]..sort(_upcoming);
+    ]..sort(sort);
     int sum(String key) => rows.fold(0, (sum, b) => sum + b._money[key]!);
     return _Reply(200, {
       'items': [
@@ -1617,7 +1781,7 @@ class QaServer extends http.BaseClient {
     String? instant(DateTime? t) => t == null ? null : qaInstant(t);
     return _Reply(200, {
       ..._summary(user, b),
-      'customerId': 5000 + code,
+      'customerId': b.customerId ?? 5000 + code,
       'customerPhone': contact ? b.phone : null,
       'bookingSourceId': 1,
       'guestCount': 2,

@@ -23,6 +23,8 @@ const _overview = AppTab.overview;
 const _overdue = AppTab.overdue;
 const _alerts = AppTab.alerts;
 const _calendar = AppTab.roomCalendar;
+const _guests = AppTab.guests;
+const _customers = AppTab.customers;
 const _more = AppTab.more;
 
 Future<List<AppTab>> _pumpBar(
@@ -137,6 +139,16 @@ void main() {
       _orders,
       _overview,
       _calendar,
+      _guests,
+      _overdue,
+      _alerts,
+    ]);
+    expect(overflowFor({...receptionist, 'guest.contact_view'}), [
+      _orders,
+      _overview,
+      _calendar,
+      _guests,
+      _customers,
       _overdue,
       _alerts,
     ]);

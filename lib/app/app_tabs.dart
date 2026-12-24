@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../features/guests/data/customer.dart';
 import 'theme.dart';
 
 /// Các màn của app, màn hay dùng trên điện thoại đứng trước.
@@ -24,6 +25,8 @@ enum AppTab {
     Icons.calendar_view_day_outlined,
     Icons.calendar_view_day,
   ),
+  guests('Khách lưu trú', Icons.bed_outlined, Icons.bed),
+  customers('Khách hàng', Icons.people_outline, Icons.people),
   overdue('Đơn quá giờ', Icons.timer_off_outlined, Icons.timer_off),
   alerts('Cảnh báo', Icons.warning_amber_outlined, Icons.warning_amber),
 
@@ -54,6 +57,8 @@ List<AppTab> screensFor(Set<String> permissions) => [
       AppTab.orders,
       AppTab.overview,
       AppTab.roomCalendar,
+      AppTab.guests,
+      if (canViewCustomers(permissions)) AppTab.customers,
       AppTab.overdue,
       AppTab.alerts,
     ],

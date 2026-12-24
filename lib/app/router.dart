@@ -5,6 +5,8 @@ import '../core/session/session_controller.dart';
 import '../features/auth/ui/change_password_page.dart';
 import '../features/auth/ui/login_page.dart';
 import '../features/checkout_schedule/ui/checkout_schedule_page.dart';
+import '../features/guests/ui/customers_page.dart';
+import '../features/guests/ui/guests_page.dart';
 import '../features/housekeeping/ui/housekeeping_page.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/more/more_page.dart';
@@ -32,6 +34,8 @@ abstract final class AppRoutes {
   static const orders = '/dat-phong';
   static const overdue = '/don-qua-gio';
   static const roomCalendar = '/lich-phong';
+  static const guests = '/khach-luu-tru';
+  static const customers = '/khach-hang';
 
   /// Màn mở từ ô số ở Tổng quan, để Back về lại Tổng quan.
   static String fromOverview(AppTab tab) =>
@@ -50,10 +54,19 @@ abstract final class AppRoutes {
     AppTab.overview => overview,
     AppTab.overdue => overdue,
     AppTab.roomCalendar => roomCalendar,
+    AppTab.guests => guests,
+    AppTab.customers => customers,
     AppTab.alerts => alerts,
     AppTab.more => more,
   };
 }
+
+Set<AppTab> _reachable(Set<String> permissions) => {
+  ...screensFor(permissions),
+  ...tabsFor(permissions),
+  // Không có quyền nào vẫn có một màn để đứng
+  homeTabFor(permissions),
+};
 
 /// Nơi được tới khi đang ở [open] mà muốn sang [requested]. Đăng nhập rồi thì
 /// chỉ vào được màn có quyền, không thì ở lại màn đang mở, chưa mở màn nào thì
@@ -72,10 +85,7 @@ String _locationFor(
       return AppRoutes.changePassword;
     case SessionStatus.signedIn:
       final permissions = session.user?.permissions ?? const <String>{};
-      final allowed = {
-        ...screensFor(permissions),
-        ...tabsFor(permissions),
-      }.map(AppRoutes.ofTab);
+      final allowed = _reachable(permissions).map(AppRoutes.ofTab);
       if (allowed.contains(requested)) return requested;
       if (allowed.contains(open)) return open;
       return AppRoutes.ofTab(homeTabFor(permissions));
@@ -176,9 +186,19 @@ class _TabRoute extends StatelessWidget {
       builder: (context, _) {
         final key = ValueKey((session.user?.id, session.epoch));
         final permissions = session.user?.permissions ?? const <String>{};
+        // Vừa mất quyền vào màn này: gỡ ngay, router sẽ chuyển màn
+        if (!_reachable(permissions).contains(tab)) return const Scaffold();
         final tabs = tabsFor(permissions);
         final isTab = tabs.contains(tab);
         void open(AppTab tab) => context.go(AppRoutes.ofTab(tab));
+        void openOrder(BuildContext context, int code) => openOrderDetail(
+          context,
+          session: session,
+          repository: dependencies.orders,
+          schedules: dependencies.checkoutSchedules,
+          code: code,
+          now: DateTime.now,
+        );
         final canReturn =
             fromOverview &&
             tab != AppTab.overview &&
@@ -238,15 +258,26 @@ class _TabRoute extends StatelessWidget {
             memory: dependencies.roomCalendarMemory,
             // Ai không có màn Đặt phòng thì lịch chỉ để xem
             onOpenOrder: screensFor(permissions).contains(AppTab.orders)
-                ? (context, code) => openOrderDetail(
-                    context,
-                    session: session,
-                    repository: dependencies.orders,
-                    schedules: dependencies.checkoutSchedules,
-                    code: code,
-                    now: DateTime.now,
-                  )
+                ? openOrder
                 : null,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.guests => GuestsPage(
+            key: key,
+            session: session,
+            repository: dependencies.guests,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.guestFilterMemory,
+            onOpenOrder: openOrder,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.customers => CustomersPage(
+            key: key,
+            session: session,
+            repository: dependencies.guests,
+            onOpenOrder: openOrder,
             onBack: onBack,
             bottomBar: bottomBar,
           ),

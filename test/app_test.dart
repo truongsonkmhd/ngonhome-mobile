@@ -934,6 +934,8 @@ void main() {
       final app = await _openAs(tester, _receptionist);
       app.dependencies.overviewFacilityMemory.save(1, 2);
       await _tapTab(tester, 'Thêm');
+      await tester.ensureVisible(find.text('Đăng xuất'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Đăng xuất'));
       await tester.pumpAndSettle();
       expect(loginButton, findsOneWidget);
@@ -1096,6 +1098,205 @@ void main() {
       }
       expect(app.server.to(ordersPath), isEmpty);
       expect(app.server.to(overduePath), isEmpty);
+    });
+  });
+
+  group('F008: khách:', () {
+    const viewer = {..._receptionist, 'guest.contact_view'};
+    final order = find.widgetWithText(AppBar, 'Đơn 900001');
+
+    Future<void> open(WidgetTester tester, String label) async {
+      await _tapTab(tester, 'Thêm');
+      await tester.tap(find.widgetWithText(ListTile, label));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('K19: danh bạ, lịch sử, đơn, rồi Back từng bước; chỉ GET', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, viewer);
+      app.server.requests.clear();
+      await open(tester, 'Khách hàng');
+      expect(customersTitle, findsOneWidget);
+      await tester.tap(find.text(TestApp.guestOf(1)));
+      await tester.pumpAndSettle();
+      expect(historyTitle, findsOneWidget);
+      await tester.tap(find.text('Đơn 900001'));
+      await tester.pumpAndSettle();
+      expect(order, findsOneWidget);
+      for (final title in [historyTitle, customersTitle, moreTitle]) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(title, findsOneWidget);
+      }
+      await open(tester, 'Khách lưu trú');
+      await tester.ensureVisible(find.text('Đơn 900001'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Đơn 900001'));
+      await tester.pumpAndSettle();
+      expect(order, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(guestsTitle, findsOneWidget);
+      expect(app.server.requests.map((r) => r.method).toSet(), {'GET'});
+    });
+
+    testWidgets('K20: thiếu guest.contact_view: không có mục, liên kết bị đưa '
+        'về, không gọi danh bạ', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await _tapTab(tester, 'Thêm');
+      expect(find.widgetWithText(ListTile, 'Khách lưu trú'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Khách hàng'), findsNothing);
+      await _sendLink(tester, '/khach-hang');
+      await tester.pumpAndSettle();
+      expect(customersTitle, findsNothing);
+      expect(app.server.to(customersPath), isEmpty);
+    });
+
+    testWidgets('K20: quản lý nhóm dọn không vào được', (tester) async {
+      final app = await _openAs(tester, {
+        ..._cleaner,
+        'booking.view',
+        'guest.contact_view',
+        'housekeeping.view_all_tasks',
+      });
+      for (final location in ['/khach-hang', '/khach-luu-tru']) {
+        await _sendLink(tester, location);
+        await tester.pumpAndSettle();
+        expect(roomsTitle, findsOneWidget, reason: location);
+      }
+      expect(app.server.to(customersPath), isEmpty);
+      expect(app.server.to(ordersPath), isEmpty);
+    });
+
+    for (final depth in [0, 1, 2]) {
+      testWidgets('K22: bị rút guest.contact_view khi phiên còn sống, đang mở '
+          '${['danh bạ', 'lịch sử đặt', 'chi tiết đơn'][depth]}: gỡ hết, không '
+          'đọc danh bạ nữa', (tester) async {
+        final app = await _openAs(tester, viewer);
+        await open(tester, 'Khách hàng');
+        for (final text in [TestApp.guestOf(1), 'Đơn 900001'].take(depth)) {
+          await tester.tap(find.text(text));
+          await tester.pumpAndSettle();
+        }
+        int calls() =>
+            app.server.to(customersPath).length +
+            app.server.to(historyPath(1)).length;
+        final before = calls();
+        app.server.routes[FakeServer.me] = (_) =>
+            jsonResponse({...meJson(), 'permissions': _receptionist.toList()});
+        sendToBackground(tester);
+        bringToFront(tester);
+        await tester.pumpAndSettle();
+        expect(calls(), before);
+        for (final title in [customersTitle, historyTitle, order]) {
+          expect(title, findsNothing);
+        }
+        expect(
+          find.textContaining('0900000000', skipOffstage: false),
+          findsNothing,
+        );
+        expect(find.byType(NavigationBar), findsOneWidget);
+      });
+    }
+
+    testWidgets('K22: rời màn khi còn đang hỏi quyền thì không gửi từ khoá', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, viewer);
+      await open(tester, 'Khách hàng');
+      final before = app.server.to(customersPath).length;
+      final me = app.server.routes[FakeServer.me]!;
+      final gate = Completer<void>();
+      app.server.routes[FakeServer.me] = (r) async {
+        await gate.future;
+        return me(r);
+      };
+      await tester.enterText(find.byType(TextField), 'Từ khoá mẫu');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      await _tapTab(tester, 'Thêm');
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(app.server.to(customersPath), hasLength(before));
+    });
+
+    testWidgets('K22: quyền khác đổi: danh bạ tải lại rồi thôi, không lặp', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, viewer);
+      await open(tester, 'Khách hàng');
+      final calls = app.server.to(customersPath).length;
+      app.server.routes[FakeServer.me] = (_) => jsonResponse({
+        ...meJson(),
+        'permissions': [...viewer, 'quyen.khac'],
+      });
+      final asked = app.server.to(FakeServer.me).length;
+      sendToBackground(tester);
+      bringToFront(tester);
+      await tester.pumpAndSettle();
+      expect(app.server.to(FakeServer.me), hasLength(asked + 2));
+      expect(app.server.to(customersPath), hasLength(calls + 2));
+      expect(find.text(TestApp.guestOf(1)), findsOneWidget);
+    });
+
+    testWidgets('K22: không đọc lại được quyền thì không gọi danh bạ', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, viewer);
+      app.server.routes[FakeServer.me] = (_) =>
+          errorResponse(503, 'UNAVAILABLE');
+      await open(tester, 'Khách hàng');
+      expect(app.server.to(customersPath), isEmpty);
+      expect(find.text('Thử lại'), findsOneWidget);
+    });
+
+    testWidgets('K21: hết phiên ở lịch sử đặt thì gỡ ngay cả danh bạ', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, viewer);
+      await open(tester, 'Khách hàng');
+      await tester.tap(find.text(TestApp.guestOf(1)));
+      await tester.pumpAndSettle();
+      app.sessionsAlive = false;
+      sendToBackground(tester);
+      bringToFront(tester);
+      await _pumpUntilSignedOut(tester, app);
+      for (final text in [TestApp.guestOf(1), '0900000000']) {
+        expect(find.textContaining(text, skipOffstage: false), findsNothing);
+      }
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+
+    testWidgets('K21: đăng xuất: người sau không thấy từ khoá, bộ lọc', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, viewer);
+      await open(tester, 'Khách lưu trú');
+      await tester.tap(find.text('Đang ở'));
+      await tester.pumpAndSettle();
+      await open(tester, 'Khách hàng');
+      await tester.enterText(find.byType(TextField), 'Từ khoá mẫu');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(
+        app.server.to(customersPath).last.url.queryParameters['q'],
+        'Từ khoá mẫu',
+      );
+      expect(app.dependencies.guestFilterMemory.read(1), isNotNull);
+      await _tapLogout(tester);
+      await tester.pumpAndSettle();
+      expect(app.dependencies.guestFilterMemory.read(1), isNull);
+      await app.logIn(tester, id: 2);
+      await open(tester, 'Khách hàng');
+      expect(find.text(TestApp.guestOf(2)), findsOneWidget);
+      expect(find.textContaining(TestApp.guestOf(1)), findsNothing);
+      expect(find.text('Từ khoá mẫu'), findsNothing);
+      expect(
+        app.server.to(customersPath).last.url.queryParameters.keys,
+        isNot(contains('q')),
+      );
     });
   });
 

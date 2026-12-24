@@ -2,21 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/format/money.dart';
+import '../../../core/ui/state_widgets.dart';
 import '../../housekeeping/data/housekeeping_room.dart';
-
-/// Chữ phụ, màu nhạt.
-class MutedText extends StatelessWidget {
-  const MutedText(this.data, {super.key});
-
-  final String data;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    data,
-    style: Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: AppColors.textMuted),
-  );
-}
 
 TextStyle? _strong(BuildContext context) => Theme.of(context)
     .textTheme

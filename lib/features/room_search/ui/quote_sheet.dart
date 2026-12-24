@@ -10,7 +10,6 @@ import '../../../core/ui/state_widgets.dart';
 import '../data/quote.dart';
 import '../data/room_search.dart';
 import '../data/room_search_repository.dart';
-import 'room_widgets.dart';
 
 /// Mở bảng báo giá của một phòng. Chỉ gọi khi người xem có `money.view`.
 Future<void> showQuoteSheet(

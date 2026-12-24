@@ -701,7 +701,7 @@ void main() {
       await _openAt(tester, server, () => _at('23T15:00'));
       final texts = _room(tester, 1);
       expect(texts, contains(_oldOrder));
-      expect(texts, contains('09:00 đến 24:00: trống'));
+      expect(texts, contains('09:00 đến 24:00: chỉ trống khi khách trả phòng'));
       expect(texts.join('\n'), isNot(contains('đơn 1 chưa trả')));
     });
 
@@ -866,9 +866,20 @@ void main() {
               expect(s.start.isBefore(day.slots[i - 1].start), isFalse);
             }
           }
+          bool stillIn(DateTime start) =>
+              late.any((b) => now.isAfter(from) && !now.isAfter(start)) ||
+              holding.any(
+                (b) =>
+                    b.status == 'IN_STAY' &&
+                    b.pastCheckout &&
+                    !b.checkOut.isAfter(start),
+              );
+          for (final s in day.slots.whereType<FreeSlot>()) {
+            expect(s.guestStillIn, stillIn(s.start), reason: reason);
+          }
           expect(
             day.freeAllDay,
-            day.slots.length == 1 && _isFree(day.slots[0]),
+            day.slots.length == 1 && _isFree(day.slots[0]) && !stillIn(from),
           );
 
           // room-map.ts issueOf, thêm khách chưa trả và đơn GoHost cũ có giờ dọn

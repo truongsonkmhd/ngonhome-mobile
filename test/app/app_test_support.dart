@@ -20,6 +20,8 @@ const quotePath = '/api/quote-message';
 const dashboardPath = '/api/dashboard';
 const alertsPath = '/api/alerts';
 const ordersPath = '/api/orders';
+const customersPath = '/api/customers';
+String historyPath(int id) => '/api/customers/$id/stays';
 const roomCalendarPath = '/api/room-calendar';
 const overduePath = '/api/orders/overdue';
 
@@ -169,6 +171,36 @@ class TestApp {
           'total': 1,
         }),
       ),
+      customersPath: _authed(
+        (id, _) => jsonResponse({
+          'items': [
+            {'id': id, 'name': guestOf(id), 'phone': '0900000000'},
+          ],
+          'total': 1,
+        }),
+      ),
+      for (final id in [1, 2])
+        historyPath(id): _authed(
+          (_, _) => jsonResponse({
+            'customerId': id,
+            'customerName': guestOf(id),
+            'summary': {
+              'orderCount': 1,
+              'completedCount': 1,
+              'cancelledCount': 0,
+            },
+            'items': [
+              {
+                'code': 900000 + id,
+                'facilityName': 'Cơ sở Mẫu 1',
+                'roomCode': '70$id',
+                'checkInAt': '2026-12-22T07:00:00Z',
+                'checkOutAt': '2026-12-23T05:00:00Z',
+                'status': 'COMPLETED',
+              },
+            ],
+          }),
+        ),
       roomCalendarPath: _authed(
         (id, r) => jsonResponse({
           // Ngày nào cũng có một đơn cả ngày ở phòng 70x
@@ -337,6 +369,9 @@ final overviewTitle = find.widgetWithText(AppBar, 'Tổng quan');
 final alertsTitle = find.widgetWithText(AppBar, 'Cảnh báo');
 final ordersTitle = find.widgetWithText(AppBar, 'Đặt phòng');
 final overdueTitle = find.widgetWithText(AppBar, 'Đơn quá giờ');
+final guestsTitle = find.widgetWithText(AppBar, 'Khách lưu trú');
+final customersTitle = find.widgetWithText(AppBar, 'Khách hàng');
+final historyTitle = find.widgetWithText(AppBar, 'Lịch sử đặt');
 final calendarTitle = find.widgetWithText(AppBar, 'Lịch phòng');
 final moreTitle = find.widgetWithText(AppBar, 'Thêm');
 final tabBar = find.byType(NavigationBar);

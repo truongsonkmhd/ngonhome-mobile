@@ -1,4 +1,5 @@
 import '../../../core/api/json_read.dart';
+import '../../../core/paged_controller.dart';
 
 /// Phần dữ liệu đơn người xem được đọc. Máy chủ đã lọc; app lọc lại ngay lúc đọc
 /// phản hồi, nên thứ không được xem không bao giờ vào bộ nhớ của màn.
@@ -134,18 +135,13 @@ class OrderSummary {
   OrderStatus? get status => OrderStatus.fromWire(statusCode);
 }
 
-class OrderPage {
-  const OrderPage({required this.items, required this.total});
+class OrderPage extends PagedList<OrderSummary> {
+  const OrderPage({required super.items, required super.total});
 
   factory OrderPage.fromJson(JsonObject o, OrderAccess access) => OrderPage(
     items: _summaries(o, 'items', access),
     total: o.required<int>('total'),
   );
-
-  final List<OrderSummary> items;
-
-  /// Số đơn khớp bộ lọc, không chỉ trang này.
-  final int total;
 }
 
 List<OrderSummary> _summaries(JsonObject o, String key, OrderAccess access) =>

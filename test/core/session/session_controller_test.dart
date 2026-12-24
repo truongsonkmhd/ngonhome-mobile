@@ -280,6 +280,66 @@ void main() {
     });
   });
 
+  group('Đọc lại quyền', () {
+    http.Response me(List<String> permissions, {bool mustChange = false}) =>
+        jsonResponse({
+          ...meJson(mustChange: mustChange),
+          'permissions': permissions,
+        });
+
+    test('đổi thì báo, không đổi thì im', () async {
+      await server.signIn();
+      server.statuses.clear();
+      await session.reloadPermissions();
+      expect(server.statuses, isEmpty);
+      server.routes[FakeServer.me] = (_) => me(['a']);
+      expect(await session.reloadPermissions(), {'a'});
+      expect(session.user?.permissions, {'a'});
+      expect(server.statuses, [SessionStatus.signedIn]);
+    });
+
+    test('câu trả lời cũ về muộn không trả lại quyền đã rút', () async {
+      await server.signIn();
+      final gate = Completer<http.Response>();
+      server.routes[FakeServer.me] = (_) => gate.future;
+      final old = session.reloadPermissions();
+      await settle();
+      server.routes[FakeServer.me] = (_) => me(['a']);
+      await session.reloadPermissions();
+      gate.complete(me(['a', 'b']));
+      expect(await old, {'a'});
+      expect(session.user?.permissions, {'a'});
+    });
+
+    test('đăng xuất trong lúc chờ thì bỏ kết quả', () async {
+      await server.signIn();
+      final gate = Completer<http.Response>();
+      server.routes[FakeServer.me] = (_) => gate.future;
+      final old = expectLater(
+        session.reloadPermissions(),
+        _throwsCode('SESSION_CHANGED'),
+      );
+      await settle();
+      await session.logout();
+      gate.complete(me(['a']));
+      await old;
+      expect(session.user, isNull);
+    });
+
+    test('trả lời cũ không kéo người vừa đổi mật khẩu về đổi lại', () async {
+      await server.signIn();
+      final gate = Completer<http.Response>();
+      server.routes[FakeServer.me] = (_) => gate.future;
+      final old = session.reloadPermissions();
+      await settle();
+      server.routes[FakeServer.me] = (_) => me(['a']);
+      await session.changePassword(currentPassword: 'cu', newPassword: 'moi');
+      gate.complete(me(['a'], mustChange: true));
+      await old;
+      expect(session.status, SessionStatus.signedIn);
+    });
+  });
+
   group('A9: đổi mật khẩu', () {
     test('A9: mật khẩu tạm thì buộc đổi, xong dùng token mới', () async {
       var mustChange = true;

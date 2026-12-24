@@ -160,3 +160,64 @@ class ChipGroup extends StatelessWidget {
     child: Wrap(spacing: 8, runSpacing: 4, children: children),
   );
 }
+
+/// Chữ phụ, màu nhạt.
+class MutedText extends StatelessWidget {
+  const MutedText(this.data, {super.key});
+
+  final String data;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    data,
+    style: Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: AppColors.textMuted),
+  );
+}
+
+/// Cả màn khi người xem thiếu quyền.
+class NotAllowedMessage extends StatelessWidget {
+  const NotAllowedMessage(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      child: StateMessage(icon: Icons.lock_outline, title: title),
+    ),
+  );
+}
+
+/// Thẻ trong danh sách, cả thẻ là một nút và được đọc liền một lượt.
+class TapCard extends StatelessWidget {
+  const TapCard({super.key, required this.onTap, required this.children});
+
+  final VoidCallback onTap;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: Card(
+          semanticContainer: false,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 4,
+                children: children,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

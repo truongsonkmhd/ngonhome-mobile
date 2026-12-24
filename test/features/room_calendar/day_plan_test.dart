@@ -169,6 +169,28 @@ void main() {
     },
   );
 
+  test('L6: khoảng sau đơn GoHost cũ chỉ trống khi khách trả, khoảng trước '
+      'thì trống', () {
+    final day = dayOf([
+      orderJson(
+        1,
+        301,
+        at(23, 6),
+        at(23, 8),
+        status: 'IN_STAY',
+        pastCheckout: true,
+      ),
+      orderJson(2, 301, at(23, 14), at(23, 18)),
+    ]);
+    expect(
+      [
+        for (final s in day.slots)
+          if (s is FreeSlot) s.guestStillIn,
+      ],
+      [false, true, true],
+    );
+  });
+
   test('L6: đơn GoHost cũ hết giờ trước 0 giờ vẫn cần xử lý', () {
     final day = dayOf([
       orderJson(
@@ -181,6 +203,8 @@ void main() {
       ),
     ]);
     expect(day.issue, 'Quá ngày trả: đơn GoHost chưa trả phòng');
+    expect((day.slots.single as FreeSlot).guestStillIn, isTrue);
+    expect(day.freeAllDay, isFalse);
   });
 
   test('L7: việc cần xử lý: mốc 30 phút của giờ nhận, chồng giờ đứng đầu', () {

@@ -3,21 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../app/theme.dart';
 import '../../../core/format/money.dart';
 import '../../../core/time/vietnam_time.dart';
+import '../../../core/ui/state_widgets.dart';
 import '../data/order.dart';
-
-/// Chữ phụ, màu nhạt.
-class OrderMutedText extends StatelessWidget {
-  const OrderMutedText(this.data, {super.key});
-
-  final String data;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    data,
-    style: Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: AppColors.textMuted),
-  );
-}
 
 /// Trạng thái đơn, khác nhau ở cả chữ lẫn biểu tượng. Loại lạ hiện nguyên mã.
 class OrderStatusBadge extends StatelessWidget {
@@ -85,64 +72,38 @@ class OrderCard extends StatelessWidget {
     final money = order.money;
     final balance = money == null ? null : orderBalanceText(money.balance);
     final facilityName = this.facilityName;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: MergeSemantics(
-        child: Semantics(
-          button: true,
-          child: Card(
-            semanticContainer: false,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onOpen,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 4,
-                  children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 12,
-                      runSpacing: 4,
-                      children: [
-                        Text('Đơn ${order.code}', style: text.titleMedium),
-                        OrderStatusBadge(statusCode: order.statusCode),
-                      ],
-                    ),
-                    if (order.guestName.isNotEmpty)
-                      Text(order.guestName, style: text.bodyLarge),
-                    Text(
-                      [
-                        orderRoomText(order),
-                        ?facilityName,
-                        if (order.groupSize > 1)
-                          'lần đặt ${order.groupSize} phòng',
-                      ].join(' · '),
-                    ),
-                    OrderMutedText(
-                      'Nhận ${formatVietnamDateTime(order.checkInAt)}',
-                    ),
-                    OrderMutedText(
-                      'Trả ${formatVietnamDateTime(order.checkOutAt)}',
-                    ),
-                    if (balance != null)
-                      Text(
-                        '${balance.label}: ${balance.value}',
-                        style: text.titleSmall?.copyWith(
-                          color: money!.balance > 0
-                              ? AppColors.warningText
-                              : null,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+    return TapCard(
+      onTap: onOpen,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            Text('Đơn ${order.code}', style: text.titleMedium),
+            OrderStatusBadge(statusCode: order.statusCode),
+          ],
+        ),
+        if (order.guestName.isNotEmpty)
+          Text(order.guestName, style: text.bodyLarge),
+        Text(
+          [
+            orderRoomText(order),
+            ?facilityName,
+            if (order.groupSize > 1) 'lần đặt ${order.groupSize} phòng',
+          ].join(' · '),
+        ),
+        MutedText('Nhận ${formatVietnamDateTime(order.checkInAt)}'),
+        MutedText('Trả ${formatVietnamDateTime(order.checkOutAt)}'),
+        if (balance != null)
+          Text(
+            '${balance.label}: ${balance.value}',
+            style: text.titleSmall?.copyWith(
+              color: money!.balance > 0 ? AppColors.warningText : null,
             ),
           ),
-        ),
-      ),
+      ],
     );
   }
 }

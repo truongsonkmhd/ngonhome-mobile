@@ -33,7 +33,8 @@ class LockSlot extends DaySlot {
 class FreeSlot extends DaySlot {
   const FreeSlot(super.start, super.end, {this.guestStillIn = false});
 
-  /// Sau một [OverrunSlot]: khách trước vẫn trong phòng, chỉ trống khi khách trả.
+  /// Khách trước chưa trả phòng, kể cả đơn GoHost còn ghi đang ở: chỉ trống khi
+  /// khách trả.
   final bool guestStillIn;
 }
 
@@ -66,7 +67,11 @@ class RoomDay {
 
   /// Bán được cả ngày.
   bool get freeAllDay =>
-      slots.length == 1 && slots.single is FreeSlot && !room.salesSuspended;
+      !room.salesSuspended &&
+      switch (slots) {
+        [FreeSlot(:final guestStillIn)] => !guestStillIn,
+        _ => false,
+      };
 }
 
 /// Lịch một ngày của một cơ sở.
@@ -167,7 +172,7 @@ RoomDay _roomDay(
   ]..sort(_byStart);
   if (!room.salesSuspended) {
     slots
-      ..addAll(_gaps(slots, from, to))
+      ..addAll(_gaps(slots, staying, from, to))
       ..sort(_byStart);
   }
   return RoomDay(
@@ -194,19 +199,26 @@ int _byStart(DaySlot a, DaySlot b) {
   return byStart != 0 ? byStart : a.end.compareTo(b.end);
 }
 
-/// Đơn [CalendarOrder.pastCheckout] là dữ liệu cũ, không phải khách đang ở.
+/// Đơn [CalendarOrder.pastCheckout] có câu báo riêng như web, không kéo dài.
 bool _isOverrun(CalendarOrder o, DateTime now) =>
     o.status == OrderStatus.inStay &&
     !o.pastCheckout &&
     o.checkOutAt.isBefore(now);
 
-List<FreeSlot> _gaps(List<DaySlot> busy, DateTime from, DateTime to) {
+List<FreeSlot> _gaps(
+  List<DaySlot> busy,
+  List<CalendarOrder> orders,
+  DateTime from,
+  DateTime to,
+) {
   final gaps = <FreeSlot>[];
   void add(DateTime start, DateTime end) => gaps.add(
     FreeSlot(
       start,
       end,
-      guestStillIn: busy.any((s) => s is OverrunSlot && !s.end.isAfter(start)),
+      guestStillIn:
+          busy.any((s) => s is OverrunSlot && !s.end.isAfter(start)) ||
+          orders.any((o) => o.pastCheckout && !o.checkOutAt.isAfter(start)),
     ),
   );
   var cursor = from;

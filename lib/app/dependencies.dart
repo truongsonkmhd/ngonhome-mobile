@@ -6,6 +6,8 @@ import '../core/session/token_store.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/checkout_schedule/data/checkout_schedule_repository.dart';
 import '../features/checkout_schedule/ui/checkout_schedule_filter.dart';
+import '../features/guests/data/guest_repository.dart';
+import '../features/guests/ui/guest_controllers.dart';
 import '../features/housekeeping/data/housekeeping_repository.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/orders/data/order_repository.dart';
@@ -36,6 +38,7 @@ class AppDependencies {
     roomSearch = HttpRoomSearchRepository(api);
     overview = HttpOverviewRepository(api);
     orders = HttpOrderRepository(api);
+    guests = HttpGuestRepository(api);
     roomCalendar = HttpRoomCalendarRepository(api);
     session.addListener(_onSessionChanged);
   }
@@ -47,12 +50,14 @@ class AppDependencies {
   late final RoomSearchRepository roomSearch;
   late final OverviewRepository overview;
   late final OrderRepository orders;
+  late final GuestRepository guests;
   late final RoomCalendarRepository roomCalendar;
   final checkoutFilterMemory = CheckoutScheduleFilterMemory();
   final roomBoardFilterMemory = RoomBoardFilterMemory();
   final roomSearchMemory = RoomSearchMemory();
   final overviewFacilityMemory = OverviewFacilityMemory();
   final orderFilterMemory = OrderFilterMemory();
+  final guestFilterMemory = GuestFilterMemory();
   final roomCalendarMemory = RoomCalendarMemory();
 
   /// Tự đăng xuất thì quên bộ lọc. Hết phiên thì giữ, để cùng người đó đăng
@@ -65,6 +70,7 @@ class AppDependencies {
       roomSearchMemory.clear();
       overviewFacilityMemory.clear();
       orderFilterMemory.clear();
+      guestFilterMemory.clear();
       roomCalendarMemory.clear();
     }
   }

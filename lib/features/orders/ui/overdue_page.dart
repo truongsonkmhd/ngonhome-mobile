@@ -65,7 +65,7 @@ class OverduePage extends StatelessWidget {
             if (data.count >= OverdueOrders.limit)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
-                child: OrderMutedText(
+                child: MutedText(
                   'Chỉ hiện ${OverdueOrders.limit} đơn có giờ trả sớm nhất, có '
                   'thể còn đơn khác. Hãy lọc theo cơ sở.',
                 ),
@@ -89,7 +89,7 @@ class OverduePage extends StatelessWidget {
                 ),
               ),
               if (orders.isEmpty)
-                const OrderMutedText('Không có đơn nào.')
+                const MutedText('Không có đơn nào.')
               else
                 for (final order in orders)
                   OrderCard(

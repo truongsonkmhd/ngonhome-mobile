@@ -24,22 +24,6 @@ String? editOrderRejection(ApiException error) => switch (error) {
   _ => null,
 };
 
-/// Còn lại của đơn sau khi lưu. Khách trả thừa thì nói rõ phải làm gì.
-class BalanceAfter extends StatelessWidget {
-  const BalanceAfter(this.balance, {super.key});
-
-  final int balance;
-
-  @override
-  Widget build(BuildContext context) => balance < 0
-      ? Text(
-          'Khách trả thừa ${formatDong(-balance)}, phải hoàn cho khách '
-          'rồi mới trả phòng được.',
-          style: const TextStyle(color: AppColors.warningText),
-        )
-      : Text('Còn lại sau khi lưu ${orderBalanceText(balance).value}');
-}
-
 /// Bước xem lại của màn sửa đơn. Chỉ liệt kê cái [changes] gửi đi.
 class EditOrderDialog extends StatelessWidget {
   const EditOrderDialog({

@@ -416,6 +416,20 @@ void main() {
       },
     );
 
+    test('tham số trên đường dẫn được mã hoá đủ', () async {
+      const reason = 'Nhầm & thừa 50% #2 a+b=c?/đ';
+      final api = client((_) => jsonResponse({'ok': true}));
+      await api.delete(
+        '/api/x',
+        query: {'reason': reason},
+        idempotencyKey: key,
+      );
+      final url = requests.single.url;
+      expect(url.path, '/api/x');
+      expect(url.queryParameters, {'reason': reason});
+      expect(url.hasFragment, isFalse);
+    });
+
     test('D18: mất mạng, lỗi máy chủ không tự gửi lại', () async {
       final offline = client((_) => throw const SocketException('x'));
       await expectLater(delete(offline), throwsCode('NETWORK_ERROR', 0));

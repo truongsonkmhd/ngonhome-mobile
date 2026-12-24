@@ -53,6 +53,30 @@ String orderRoomText(OrderSummary order) => order.unassigned
     ? (label: 'Phải hoàn khách', value: formatDong(-balance))
     : (label: 'Còn lại', value: formatDong(balance));
 
+/// Người ghi, máy chủ trả dạng `user:tên` hoặc `api_key:tên`.
+String actorName(String actor) => switch (actor.split(':')) {
+  ['system'] => 'Hệ thống',
+  ['user', final name] => name,
+  ['api_key', final name] => '$name (khoá API)',
+  _ => actor,
+};
+
+/// Còn lại của đơn sau khi lưu. Khách trả thừa thì nói rõ phải làm gì.
+class BalanceAfter extends StatelessWidget {
+  const BalanceAfter(this.balance, {super.key});
+
+  final int balance;
+
+  @override
+  Widget build(BuildContext context) => balance < 0
+      ? Text(
+          'Khách trả thừa ${formatDong(-balance)}, phải hoàn cho khách '
+          'rồi mới trả phòng được.',
+          style: const TextStyle(color: AppColors.warningText),
+        )
+      : Text('Còn lại sau khi lưu ${orderBalanceText(balance).value}');
+}
+
 /// Thẻ đơn trong danh sách, bấm để xem chi tiết.
 class OrderCard extends StatelessWidget {
   const OrderCard({

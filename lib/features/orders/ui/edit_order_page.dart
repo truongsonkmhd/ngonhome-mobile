@@ -22,16 +22,19 @@ import '../../housekeeping/data/housekeeping_room.dart';
 import '../../room_search/data/room_search.dart';
 import '../../room_search/data/room_search_repository.dart';
 import '../../room_search/ui/room_search_form.dart';
+import '../../services/data/service_repository.dart';
 import '../data/booking_repository.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
 import 'edit_order_dialog.dart';
 import 'order_form_fields.dart';
+import 'order_widgets.dart';
 
-/// Những gì màn sửa đơn cần ngoài đơn đang mở.
+/// Những gì sửa đơn và thêm, xoá dịch vụ cần ngoài đơn đang mở.
 typedef EditOrderTools = ({
   BookingRepository bookings,
   RoomSearchRepository rooms,
+  ServiceRepository services,
   void Function(BuildContext context, int code) openOrder,
 });
 

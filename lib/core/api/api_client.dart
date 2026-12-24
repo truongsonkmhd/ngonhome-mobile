@@ -93,8 +93,17 @@ class ApiClient {
   );
 
   /// Lệnh xoá, không thân. Luật gửi lại như [put].
-  Future<Object?> delete(String path, {required String idempotencyKey}) =>
-      _call('DELETE', path, idempotencyKey: idempotencyKey, session: _session);
+  Future<Object?> delete(
+    String path, {
+    Map<String, String>? query,
+    required String idempotencyKey,
+  }) => _call(
+    'DELETE',
+    path,
+    query: query,
+    idempotencyKey: idempotencyKey,
+    session: _session,
+  );
 
   Future<Object?> _call(
     String method,

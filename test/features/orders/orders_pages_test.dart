@@ -365,7 +365,7 @@ void main() {
             {
               ...(json['serviceLines']! as List).first as Map,
               'deleted': true,
-              'reason': 'nhập nhầm',
+              'reason': 'khách ở thêm',
               'extraHourFrom': '2026-12-23T05:00:00Z',
               'extraHourTo': '2026-12-23T07:00:00Z',
             },
@@ -382,7 +382,8 @@ void main() {
         'Đảo khoản · khoản 10',
         'Đảo khoản 9',
         'Chưa có bill',
-        'Đã xoá, không tính tiền. Lý do: nhập nhầm',
+        'Đã xoá, không tính tiền',
+        'Lý do thêm giờ: khách ở thêm',
         'Thêm giờ từ 12:00 23/12/2026 đến 14:00 23/12/2026',
       ]) {
         expect(find.text(text), findsOneWidget, reason: text);

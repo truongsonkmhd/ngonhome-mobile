@@ -12,6 +12,7 @@ import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
+import '../../services/ui/add_services_page.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
 import 'bill_viewer.dart';
@@ -128,6 +129,7 @@ class _DetailPanel extends StatefulWidget {
 class _DetailPanelState extends State<_DetailPanel>
     with WidgetsBindingObserver, AutoRefreshBinding {
   late OrderDetailController _controller;
+  final _actions = GlobalKey<StayActionsState>();
 
   @override
   OrderDetailController get liveController => _controller;
@@ -212,6 +214,7 @@ class _DetailPanelState extends State<_DetailPanel>
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: area.maxHeight / 2),
                 child: StayActions(
+                  key: _actions,
                   controller: c,
                   repository: widget.repository,
                   user: widget.user,
@@ -251,6 +254,9 @@ class _DetailPanelState extends State<_DetailPanel>
     final money = order.money;
     final payments = detail.payments;
     final serviceLines = detail.serviceLines;
+    final managesServices =
+        widget.edit != null &&
+        canManageServices(order, widget.user.permissions);
     return [
       Align(
         alignment: Alignment.centerLeft,
@@ -287,7 +293,13 @@ class _DetailPanelState extends State<_DetailPanel>
               : [
                   for (final (i, line) in serviceLines.indexed) ...[
                     if (i > 0) const Divider(),
-                    _ServiceRow(key: ValueKey(line.id), line: line),
+                    _ServiceRow(
+                      key: ValueKey(line.id),
+                      line: line,
+                      managed: managesServices && !line.deleted,
+                      onDelete: () =>
+                          _actions.currentState?.deleteService(line.id),
+                    ),
                   ],
                 ],
         ),
@@ -436,14 +448,6 @@ class _Fact extends StatelessWidget {
   );
 }
 
-/// Người ghi, máy chủ trả dạng `user:tên` hoặc `api_key:tên`.
-String _actor(String actor) => switch (actor.split(':')) {
-  ['system'] => 'Hệ thống',
-  ['user', final name] => name,
-  ['api_key', final name] => '$name (khoá API)',
-  _ => actor,
-};
-
 class _PaymentRow extends StatelessWidget {
   const _PaymentRow({
     super.key,
@@ -472,7 +476,7 @@ class _PaymentRow extends StatelessWidget {
           '${p.methodName}, nhận ${formatVietnamDateTime(p.receivedAt)}',
         ),
         MutedText(
-          'Ghi bởi ${_actor(p.recordedBy)} lúc '
+          'Ghi bởi ${actorName(p.recordedBy)} lúc '
           '${formatVietnamDateTime(p.recordedAt)}',
         ),
         if (p.bankRef case final ref?) Text('Mã giao dịch: $ref'),
@@ -501,9 +505,18 @@ class _PaymentRow extends StatelessWidget {
 }
 
 class _ServiceRow extends StatelessWidget {
-  const _ServiceRow({super.key, required this.line});
+  const _ServiceRow({
+    super.key,
+    required this.line,
+    required this.managed,
+    required this.onDelete,
+  });
 
   final OrderServiceLine line;
+
+  /// Người xem được sửa dịch vụ của đơn này.
+  final bool managed;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -523,21 +536,39 @@ class _ServiceRow extends StatelessWidget {
         MutedText(
           'Đơn giá ${formatDong(line.unitPrice)}, '
           'ngày ${formatDateDisplay(line.serviceDate)}, '
-          'ghi bởi ${_actor(line.createdBy)}',
+          'ghi bởi ${actorName(line.createdBy)}',
         ),
         if (from != null && to != null)
           Text(
             'Thêm giờ từ ${formatVietnamDateTime(from)} '
             'đến ${formatVietnamDateTime(to)}',
           ),
+        if (reason != null) Text('Lý do thêm giờ: $reason'),
         if (note != null) Text('Ghi chú: $note'),
         if (line.deleted)
-          Text(
-            reason == null
-                ? 'Đã xoá, không tính tiền'
-                : 'Đã xoá, không tính tiền. Lý do: $reason',
-            style: const TextStyle(color: AppColors.warningText),
+          const Text(
+            'Đã xoá, không tính tiền',
+            style: TextStyle(color: AppColors.warningText),
           ),
+        if (managed)
+          if (line.isExtraHour)
+            const MutedText(
+              'Phí này đi cùng giờ trả đã dời, bỏ thì làm trên web.',
+            )
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline),
+                label: Text(
+                  'Xoá dòng',
+                  semanticsLabel:
+                      'Xoá dòng ${line.name} × ${line.quantity}, '
+                      'ngày ${formatDateDisplay(line.serviceDate)}',
+                ),
+              ),
+            ),
       ],
     );
   }

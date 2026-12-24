@@ -288,6 +288,48 @@ List<Widget> _closeOrderLines(OrderDetail detail) => [
     const Text('Các đơn khác cùng lần đặt giữ nguyên.'),
 ];
 
+class DeleteServiceDialog extends StatelessWidget {
+  const DeleteServiceDialog({
+    super.key,
+    required this.order,
+    required this.line,
+    required this.facilityName,
+    required this.send,
+  });
+
+  final OrderSummary order;
+  final OrderServiceLine line;
+  final String? facilityName;
+  final Future<StayReply> Function(String reason, String idempotencyKey) send;
+
+  @override
+  Widget build(BuildContext context) => _ReasonDialog(
+    title: 'Xoá ${line.name}',
+    facilityName: facilityName,
+    submitLabel: 'Xoá dòng',
+    closeLabel: 'Không xoá',
+    emptyText: 'Hãy ghi lý do xoá',
+    helperText: 'Không gõ tên hay số điện thoại khách.',
+    rejectionText: (e) => switch (e.status) {
+      403 => 'Quyền của bạn vừa thay đổi. Đóng để xem lại đơn.',
+      404 => 'Không còn dòng dịch vụ này. Đóng để xem lại.',
+      422 => 'Máy chủ không nhận lý do này. Đóng rồi thử lại.',
+      _ => null,
+    },
+    send: send,
+    lines: [
+      ..._orderLines(order),
+      Text(
+        '${line.name}: ${line.quantity} × ${formatDong(line.unitPrice)} = '
+        '${formatDong(line.lineTotal)}',
+      ),
+      if (order.money case final money?)
+        BalanceAfter(money.balance - line.lineTotal),
+      const Text('Dòng vẫn hiện trong đơn, ghi là đã xoá.'),
+    ],
+  );
+}
+
 /// Hộp ghi có ô lý do bắt buộc.
 class _ReasonDialog extends StatefulWidget {
   const _ReasonDialog({
@@ -296,6 +338,7 @@ class _ReasonDialog extends StatefulWidget {
     required this.submitLabel,
     this.closeLabel = 'Huỷ',
     required this.emptyText,
+    this.helperText,
     this.rejectionText,
     required this.lines,
     required this.send,
@@ -308,6 +351,7 @@ class _ReasonDialog extends StatefulWidget {
 
   /// Câu báo khi chưa có lý do.
   final String emptyText;
+  final String? helperText;
   final String? Function(ApiException error)? rejectionText;
 
   /// Nội dung phía trên ô lý do.
@@ -365,7 +409,12 @@ class _ReasonDialogState extends State<_ReasonDialog> {
         minLines: 1,
         maxLines: 4,
         textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(labelText: 'Lý do', errorText: _error),
+        decoration: InputDecoration(
+          labelText: 'Lý do',
+          helperText: widget.helperText,
+          helperMaxLines: 3,
+          errorText: _error,
+        ),
         onChanged: (_) => setState(() {}),
       ),
     ]),

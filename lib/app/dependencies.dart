@@ -23,6 +23,7 @@ import '../features/room_calendar/data/room_calendar_repository.dart';
 import '../features/room_calendar/ui/room_calendar_controller.dart';
 import '../features/room_search/data/room_search_repository.dart';
 import '../features/room_search/ui/room_search_form.dart';
+import '../features/services/data/service_repository.dart';
 
 /// Các đối tượng dùng chung, tạo một lần lúc mở app. Test truyền
 /// [httpClient] và [tokenStore] giả.
@@ -44,6 +45,7 @@ class AppDependencies {
     overview = HttpOverviewRepository(api);
     orders = HttpOrderRepository(api);
     bookings = HttpBookingRepository(api);
+    services = HttpServiceRepository(api);
     guests = HttpGuestRepository(api);
     roomCalendar = HttpRoomCalendarRepository(api);
     reports = HttpReportRepository(api);
@@ -59,6 +61,7 @@ class AppDependencies {
   late final OverviewRepository overview;
   late final OrderRepository orders;
   late final BookingRepository bookings;
+  late final ServiceRepository services;
   late final GuestRepository guests;
   late final RoomCalendarRepository roomCalendar;
   late final ReportRepository reports;

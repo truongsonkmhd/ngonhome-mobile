@@ -12,7 +12,9 @@
 // phòng), OrderWriter.cancel, noShow, và RoomLockController, RoomLockService
 // (khoá, mở khoá phòng), và PricingController.quote, BookingSourceService.list,
 // OrderWriter.create, OrderService.overlap (tạo một đơn, không kèm khoản thu),
-// và OrderController.update, OrderWriter.update (sửa đơn).
+// và OrderController.update, OrderWriter.update (sửa đơn), và
+// ServiceLineService, StayController.addLines, deleteLine (thêm, xoá dịch vụ;
+// không dựng lệnh Thêm giờ, dòng phí thêm giờ đặt sẵn ở đơn).
 // Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
@@ -47,6 +49,7 @@ const permUndo = 'stay.undo_check_out';
 const permCancel = 'booking.cancel';
 const permRefund = 'payment.refund';
 const permOverride = 'booking.override_price';
+const permService = 'booking_service.manage';
 
 /// Bản máy chủ đang được chép; bản sau có đủ luật của bản trước.
 enum QaBackend {
@@ -294,7 +297,7 @@ class QaBooking {
   /// Sổ thanh toán. Để trống mà [balance] khác tiền phòng thì coi như đã thu
   /// phần chênh; không trống thì phải khớp [balance].
   final List<QaPayment> payments;
-  final List<QaLine> lines;
+  List<QaLine> lines;
 
   /// buffer_minutes: giờ dọn sau khách, mỗi đơn một số.
   final int bufferMinutes;
@@ -411,6 +414,13 @@ class QaLine {
     this.reason,
     this.deleted = false,
     this.serviceDate = '2026-12-23',
+    this.itemId = 1,
+    this.createdBy = 'user:thungan.mau',
+    this.createdAt,
+    this.extraFrom,
+    this.extraTo,
+    this.deleteReason,
+    this.deletedBy,
   });
 
   final int id;
@@ -423,6 +433,40 @@ class QaLine {
 
   /// Ngày sử dụng, `yyyy-MM-dd`.
   final String serviceDate;
+
+  /// Mã trong [QaServer.serviceItems].
+  final int itemId;
+  final String createdBy;
+
+  /// Null là giờ ghi chung của máy chủ giả.
+  final DateTime? createdAt;
+
+  /// extra_hour_range, chỉ dòng phí thêm giờ mới có.
+  final DateTime? extraFrom;
+  final DateTime? extraTo;
+
+  /// Cột delete_reason, deleted_by: có lưu, không trả ra ở đâu.
+  final String? deleteReason;
+  final String? deletedBy;
+
+  /// Trigger order_service_line_guard: chỉ đánh dấu xoá được, một lần.
+  QaLine _delete(String reason, String by) => QaLine(
+    id,
+    name,
+    quantity,
+    unitPrice,
+    note: note,
+    reason: this.reason,
+    deleted: true,
+    serviceDate: serviceDate,
+    itemId: itemId,
+    createdBy: createdBy,
+    createdAt: createdAt,
+    extraFrom: extraFrom,
+    extraTo: extraTo,
+    deleteReason: reason,
+    deletedBy: by,
+  );
 }
 
 /// Một dòng bill_file kèm nội dung.
@@ -646,6 +690,9 @@ typedef QaStayWrite = ({int code, String command, String by});
 
 /// Một dòng nhật ký ORDER_CREATED.
 typedef QaCreateWrite = ({int code, String by});
+
+/// Một dòng nhật ký SERVICE_LINE_ADDED hoặc SERVICE_LINE_DELETED.
+typedef QaLineWrite = ({int code, int lineId, String action, String by});
 
 /// Một dòng nhật ký ROOM_LOCKED hoặc ROOM_UNLOCKED.
 typedef QaLockWrite = ({int id, String action, String by});
@@ -874,6 +921,7 @@ class QaServer extends http.BaseClient {
   /// Mỗi lần sửa đơn ghi thật, kèm version sau khi ghi.
   final List<({int code, String by, int version})> updateWrites = [];
   final List<QaLockWrite> lockWrites = [];
+  final List<QaLineWrite> lineWrites = [];
 
   /// Bảng notification, thứ tự nào cũng được.
   List<QaNotification> notifications = [];
@@ -990,6 +1038,13 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get closeCalls => calls.where(
     (c) => RegExp(r'^/api/orders/\d+/(cancel|no-show)$').hasMatch(c.path),
   );
+  Iterable<QaCall> get lineCalls => calls.where(
+    (c) => RegExp(r'^/api/orders/\d+/service-lines').hasMatch(c.path),
+  );
+  Iterable<QaCall> get addLineCalls =>
+      lineCalls.where((c) => c.method == 'POST');
+  Iterable<QaCall> get deleteLineCalls =>
+      lineCalls.where((c) => c.method == 'DELETE');
   Iterable<QaCall> get lockCalls =>
       calls.where((c) => RegExp(r'^/api/room-locks(/|$)').hasMatch(c.path));
   Iterable<QaCall> get customerLists => to('/api/customers');
@@ -1091,6 +1146,9 @@ class QaServer extends http.BaseClient {
 
   /// Như [beforeClose], cho lệnh sửa đơn.
   void Function()? beforeUpdate;
+
+  /// Như [beforeClose], cho lệnh thêm, xoá dịch vụ.
+  void Function()? beforeServiceWrite;
 
   /// Thu ngân thu [amount] trên máy khác. Không đổi version của đơn.
   void collect(int code, int amount) => booking(code).balance -= amount;
@@ -1316,12 +1374,22 @@ class QaServer extends http.BaseClient {
     final cancel = idIn(r'/api/orders/(\d+)/cancel');
     final noShow = idIn(r'/api/orders/(\d+)/no-show');
     final lock = idIn(r'/api/room-locks/(\d+)');
+    final lines = idIn(r'/api/orders/(\d+)/service-lines');
+    final line = RegExp(r'^/api/orders/(\d+)/service-lines/(\d+)$')
+        .firstMatch(call.path);
     return switch (call.method) {
       'POST' when checkIn != null => _checkIn(user, checkIn, call),
       'POST' when checkOut != null => _checkOut(user, checkOut, call),
       'POST' when undo != null => _undoCheckOut(user, undo, call),
       'POST' when cancel != null => _cancelOrder(user, cancel, call),
       'POST' when noShow != null => _noShow(user, noShow, call),
+      'POST' when lines != null => _addLines(user, lines, call),
+      'DELETE' when line != null => _deleteLine(
+        user,
+        int.parse(line[1]!),
+        int.parse(line[2]!),
+        call,
+      ),
       'POST' when notice != null => _readNotification(user, notice, call),
       'GET' when detail != null => _orderDetail(user, detail),
       'PATCH' when detail != null => _updateOrder(user, detail, call),
@@ -2637,23 +2705,15 @@ class QaServer extends http.BaseClient {
           },
       ],
       'serviceLines': [
-        for (final l in b.lines)
-          {
-            'id': l.id,
-            'serviceItemId': 1,
-            'serviceName': l.name,
-            'quantity': l.quantity,
-            'unitPrice': l.unitPrice,
-            'lineTotal': l.quantity * l.unitPrice,
-            'serviceDate': l.serviceDate,
-            'extraHourFrom': null,
-            'extraHourTo': null,
-            'note': l.note,
-            'reason': l.reason,
-            'deleted': l.deleted,
-            'createdAt': at,
-            'createdBy': 'user:thungan.mau',
-          },
+        // ORDER BY created_at, id
+        for (final l
+            in [...b.lines]..sort((x, y) {
+              final by = (x.createdAt ?? _recorded).compareTo(
+                y.createdAt ?? _recorded,
+              );
+              return by != 0 ? by : x.id.compareTo(y.id);
+            }))
+          _lineJson(l),
       ],
       'createdAt': at,
       'createdBy': 'user:thungan.mau',
@@ -2669,6 +2729,309 @@ class QaServer extends http.BaseClient {
               },
       ],
     };
+  }
+
+  // ------------------------------------------------ Thêm, xoá dịch vụ
+
+  /// OrderReader.serviceLine. Lý do xoá không có trong câu trả lời.
+  static Map<String, Object?> _lineJson(QaLine l) => {
+    'id': l.id,
+    'serviceItemId': l.itemId,
+    'serviceName': l.name,
+    'quantity': l.quantity,
+    'unitPrice': l.unitPrice,
+    'lineTotal': l.quantity * l.unitPrice,
+    'serviceDate': l.serviceDate,
+    'extraHourFrom': l.extraFrom == null ? null : qaInstant(l.extraFrom!),
+    'extraHourTo': l.extraTo == null ? null : qaInstant(l.extraTo!),
+    'note': l.note,
+    'reason': l.reason,
+    'deleted': l.deleted,
+    'createdAt': qaInstant(l.createdAt ?? _recorded),
+    'createdBy': l.createdBy,
+  };
+
+  void _raceService() {
+    final race = beforeServiceWrite;
+    beforeServiceWrite = null;
+    race?.call();
+  }
+
+  /// ServiceLinesResult, chưa lọc: các dòng [ids] theo thứ tự id, và số dư.
+  Map<String, Object?> _linesResult(QaBooking b, List<int> ids) => {
+    'lines': [
+      for (final l in [...b.lines]..sort((x, y) => x.id.compareTo(y.id)))
+        if (ids.contains(l.id)) _lineJson(l),
+    ],
+    'balance': b._money,
+  };
+
+  /// ServiceLinesResult.forCaller, áp cả lên kết quả lưu theo khoá.
+  _Reply _linesReply(QaUser user, _Reply reply, int status) =>
+      reply.status != 200
+      ? reply
+      : _Reply(
+          status,
+          user.permissions.contains(permMoney)
+              ? reply.json
+              : const {'lines': <Object>[], 'balance': null},
+        );
+
+  /// OrderAccess.requireOpen.
+  _Reply _closedForService(QaBooking b) => _error(
+    409,
+    'ORDER_CLOSED',
+    'Đơn ${b.code} đã ${_closedLabel(b)}, không thêm dịch vụ hay sửa tiền '
+        'được.',
+  );
+
+  /// StayController.addLines: thân hợp lệ, rồi quyền, rồi khoá, rồi đơn.
+  _Reply _addLines(QaUser user, int code, QaCall call) {
+    _raceService();
+    final raw = call.body['lines'];
+    if (raw != null && raw is! List) return _badRequest;
+    if (raw is! List || raw.isEmpty || raw.length > 50) return _badBody;
+    final inputs = <Map<String, Object?>>[];
+    for (final line in raw) {
+      if (line == null) return _badBody;
+      if (line is! Map) return _badRequest;
+      final (id, quantity, price) = (
+        line['serviceItemId'],
+        line['quantity'],
+        line['unitPrice'],
+      );
+      final (date, note, how) = (
+        line['serviceDate'],
+        line['note'],
+        line['onExisting'],
+      );
+      if ((id != null && id is! int) ||
+          (quantity != null && quantity is! int) ||
+          (price != null && price is! int) ||
+          (note != null && note is! String) ||
+          (date != null &&
+              (date is! String ||
+                  !RegExp(r'^\d{4}-\d\d-\d\d$').hasMatch(date))) ||
+          !const [null, 'MERGE', 'NEW_LINE'].contains(how)) {
+        return _badRequest;
+      }
+      if (id is! int ||
+          id < 1 ||
+          quantity is! int ||
+          quantity < 1 ||
+          quantity > 1000 ||
+          (price is int && (price < 0 || price > 1000000000)) ||
+          (note is String && note.length > 500)) {
+        return _badBody;
+      }
+      // Thứ tự trường của record LineInput
+      inputs.add({
+        'serviceItemId': id,
+        'quantity': quantity,
+        'unitPrice': price,
+        'serviceDate': date,
+        'note': note,
+        'onExisting': how,
+      });
+    }
+    if (!user.permissions.contains(permService)) return _forbidden;
+    final reply = _runOnce(
+      user,
+      call,
+      'POST /api/orders/$code/service-lines',
+      inputs,
+      () => _doAddLines(user, code, inputs),
+    );
+    return _linesReply(user, reply, 201);
+  }
+
+  /// ServiceLineService.doAdd: một giao dịch cho cả lệnh, một dòng hỏng là
+  /// không dòng nào được ghi, không thông báo nào được gửi.
+  _Reply _doAddLines(QaUser user, int code, List<Map<String, Object?>> inputs) {
+    final b = bookings.where((b) => b.code == code).firstOrNull;
+    if (b == null) {
+      return _error(404, 'NOT_FOUND', 'Không tìm thấy đơn $code.');
+    }
+    if (!b._open) return _closedForService(b);
+    final now = _seconds(wallClock());
+    final by = 'user:${user.username}';
+    var lines = [...b.lines];
+    var added = 0;
+    final ids = <int>[];
+    final writes = <QaLineWrite>[];
+    final notices = <(int, Map<String, String>)>[];
+    var nextId = bookings
+        .expand((o) => o.lines)
+        .fold(9000, (m, l) => max(m, l.id));
+    for (final input in inputs) {
+      final itemId = input['serviceItemId']! as int;
+      final item = serviceItems.where((i) => i['id'] == itemId).firstOrNull;
+      if (item == null) {
+        return _error(404, 'NOT_FOUND', 'Không tìm thấy dịch vụ $itemId.');
+      }
+      final name = item['name']! as String;
+      if (item['active'] != true) {
+        return _invalid(
+          'Dịch vụ $name đã ngừng dùng, không thêm vào đơn được.',
+        );
+      }
+      final price = (input['unitPrice'] ?? item['unitPrice'])! as int;
+      final quantity = input['quantity']! as int;
+      final date = (input['serviceDate'] ?? qaDay(now)) as String;
+      final how = input['onExisting'];
+      QaLine? old;
+      for (final l in lines) {
+        if (l.itemId == itemId &&
+            l.serviceDate == date &&
+            !l.deleted &&
+            l.extraFrom == null &&
+            (old == null || l.id > old.id)) {
+          old = l;
+        }
+      }
+      String money(int v) => _dong(v).replaceFirst(' đ', ' đồng');
+      var total = quantity;
+      int? merged;
+      if (old != null && how != 'NEW_LINE') {
+        final before = old;
+        if (how == null) {
+          final day = date.substring(5).split('-').reversed.join('/');
+          return _conflict(
+            'SERVICE_LINE_EXISTS',
+            'Đơn đã có $name ngày $day (${before.quantity} × '
+                '${money(before.unitPrice)}). Cộng số lượng hay thêm dòng mới?',
+            {
+              'lineId': before.id,
+              'serviceItemId': itemId,
+              'quantity': before.quantity,
+              'unitPrice': before.unitPrice,
+            },
+          );
+        }
+        if (price != before.unitPrice) {
+          return _invalid(
+            'Đơn giá khác dòng đang có (${money(before.unitPrice)}), không '
+            'cộng số lượng được; hãy chọn thêm dòng mới.',
+          );
+        }
+        total = merged = before.quantity + quantity;
+        if (total > 1000) {
+          return _invalid('Tổng số lượng sau khi cộng vượt 1000.');
+        }
+        lines = [
+          for (final l in lines)
+            l.id == before.id ? l._delete('Gộp số lượng vào dòng mới', by) : l,
+        ];
+        writes.add((
+          code: code,
+          lineId: before.id,
+          action: 'DELETED',
+          by: user.username,
+        ));
+      }
+      final id = ++nextId;
+      lines = [
+        ...lines,
+        QaLine(
+          id,
+          name,
+          total,
+          price,
+          note: _blankToNull(input['note'] as String?)?.trim(),
+          serviceDate: date,
+          itemId: itemId,
+          createdBy: by,
+          createdAt: now,
+        ),
+      ];
+      added += quantity * price;
+      ids.add(id);
+      writes.add((code: code, lineId: id, action: 'ADDED', by: user.username));
+      // Thông báo mang phần VỪA THÊM, tổng sau khi gộp chỉ ở chi tiết
+      notices.add((
+        quantity * price,
+        {
+          'lineId': '$id',
+          'serviceName': name,
+          'quantity': '$quantity',
+          'serviceDate': date,
+          if (merged != null) 'mergedQuantity': '$merged',
+        },
+      ));
+    }
+    b
+      ..lines = lines
+      ..balance += added;
+    lineWrites.addAll(writes);
+    for (final (amount, detail) in notices) {
+      notifications = [
+        ...notifications,
+        QaNotification(
+          notifications.fold(8000, (m, n) => max(m, n.id)) + 1,
+          'SERVICE_USED',
+          occurredAt: wallClock(),
+          facilityId: room(b.roomId).facilityId,
+          orderCode: code,
+          roomCode: room(b.roomId).code,
+          actor: by,
+          amount: amount,
+          detail: detail,
+        ),
+      ];
+    }
+    return _Reply(200, _linesResult(b, ids));
+  }
+
+  /// StayController.deleteLine, ServiceLineService.delete: dòng đã xoá thì trả
+  /// như thành công, kể cả khi đơn đã đóng hay không có lý do. Dòng phí thêm
+  /// giờ cũng xoá được.
+  _Reply _deleteLine(QaUser user, int code, int lineId, QaCall call) {
+    _raceService();
+    if (!user.permissions.contains(permService)) return _forbidden;
+    final reason = call.query['reason'];
+    final reply = _runOnce(
+      user,
+      call,
+      'DELETE /api/orders/$code/service-lines/$lineId',
+      {'reason': reason ?? ''},
+      () {
+        final b = bookings.where((b) => b.code == code).firstOrNull;
+        if (b == null) {
+          return _error(404, 'NOT_FOUND', 'Không tìm thấy đơn $code.');
+        }
+        final line = b.lines.where((l) => l.id == lineId).firstOrNull;
+        if (line == null) {
+          return _error(
+            404,
+            'NOT_FOUND',
+            'Không tìm thấy dòng dịch vụ $lineId của đơn $code.',
+          );
+        }
+        if (!line.deleted) {
+          if (!b._open) return _closedForService(b);
+          final why = _blankToNull(reason)?.trim();
+          if (why == null) return _invalid('Nhập lý do xoá dòng dịch vụ.');
+          // varchar(500): lỗi cơ sở dữ liệu, máy chủ trả 500
+          if (why.runes.length > 500) {
+            return _error(500, 'INTERNAL_ERROR', 'Hệ thống gặp lỗi.');
+          }
+          b
+            ..lines = [
+              for (final l in b.lines)
+                l.id == lineId ? l._delete(why, 'user:${user.username}') : l,
+            ]
+            ..balance -= line.quantity * line.unitPrice;
+          lineWrites.add((
+            code: code,
+            lineId: lineId,
+            action: 'DELETED',
+            by: user.username,
+          ));
+        }
+        return _Reply(200, _linesResult(b, [lineId]));
+      },
+    );
+    return _linesReply(user, reply, 200);
   }
 
   // ------------------------------------------- Nhận, trả, hoàn tác trả phòng

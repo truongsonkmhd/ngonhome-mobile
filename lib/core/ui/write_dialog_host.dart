@@ -23,6 +23,8 @@ class _OpenDialog {
 mixin WriteDialogHost<W extends StatefulWidget> on State<W> {
   _OpenDialog? _current;
 
+  bool get writeDialogOpen => _current != null;
+
   /// Hộp đang mở đã gửi lần nào chưa.
   bool get writeSent => _current?.sent ?? false;
 

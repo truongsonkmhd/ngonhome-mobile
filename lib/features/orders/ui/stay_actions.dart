@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -10,6 +12,8 @@ import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/write_dialog_host.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../housekeeping/ui/room_board_filter.dart';
+import '../../services/data/service_repository.dart';
+import '../../services/ui/add_services_page.dart';
 import '../data/order.dart';
 import '../data/order_repository.dart';
 import 'edit_order_page.dart';
@@ -118,11 +122,13 @@ enum StayAction {
   };
 }
 
+const _notReloadedText = 'Chưa tải lại được đơn, kéo xuống để tải lại.';
 const _orderChangedText = 'Đơn vừa thay đổi. Xem lại đơn trước khi bấm.';
 const _permissionsChangedText =
     'Quyền của bạn vừa thay đổi. Xem lại đơn rồi bấm lại.';
 
-/// Nút sửa, nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến ở đáy chi tiết đơn.
+/// Nút sửa, thêm dịch vụ, nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến
+/// ở đáy chi tiết đơn. Nút xoá ở từng dòng dịch vụ gọi [StayActionsState.deleteService].
 ///
 /// Bấm là tải lại đơn và quyền, còn hợp lệ mới mở hộp: hai lệnh nhận, trả không
 /// kèm phiên bản nên máy chủ không tự biết người bấm đang nhìn đơn cũ.
@@ -140,7 +146,7 @@ class StayActions extends StatefulWidget {
 
   final SessionController session;
 
-  /// Null thì không có nút Sửa đơn.
+  /// Null thì không có nút Sửa đơn, Thêm dịch vụ.
   final EditOrderTools? edit;
   final OrderDetailController controller;
   final OrderRepository repository;
@@ -151,15 +157,17 @@ class StayActions extends StatefulWidget {
   final OpenRooms? onOpenRooms;
 
   @override
-  State<StayActions> createState() => _StayActionsState();
+  State<StayActions> createState() => StayActionsState();
 }
 
-class _StayActionsState extends State<StayActions> with WriteDialogHost {
+enum _Task { edit, addServices, deleteService }
+
+class StayActionsState extends State<StayActions> with WriteDialogHost {
   /// Lệnh đang chạy, từ lúc tải lại đơn tới khi có kết quả.
   StayAction? _running;
 
-  /// Đang tải lại đơn để sửa, hoặc đang ở màn sửa.
-  bool _editing = false;
+  /// Tải lại đơn để mở màn khác hoặc hộp xoá dịch vụ, tới khi xong việc đó.
+  _Task? _task;
 
   /// Kết quả lần bấm trước. Nằm ngay trên nút, không dùng thanh báo nổi vì nó
   /// che mất nút. Có bản đơn mới hơn thì bỏ.
@@ -230,18 +238,18 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
     }
   }
 
-  bool get _busy => _running != null || _editing;
+  bool get _busy => _running != null || _task != null;
 
-  Future<void> _startEdit(EditOrderTools tools) async {
+  Future<void> _startTask(_Task task, Future<void> Function() run) async {
     if (_busy || ModalRoute.isCurrentOf(context) == false) return;
     setState(() {
-      _editing = true;
+      _task = task;
       _notice = null;
     });
     try {
-      await _edit(tools);
+      await run();
     } finally {
-      if (mounted) setState(() => _editing = false);
+      if (mounted) setState(() => _task = null);
     }
   }
 
@@ -252,32 +260,155 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
     if (!canEditOrder(detail.summary, c.permissions)) {
       return _say(_orderChangedText);
     }
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => EditOrderPage(
-          session: widget.session,
-          orders: widget.repository,
-          tools: tools,
-          detail: detail,
-          permissions: c.permissions,
-          facilityName: c.facilityName,
-          now: widget.now,
-          onLateWrite: () {
-            if (mounted) onLateWrite();
-          },
-        ),
+    await _openPage(
+      EditOrderPage(
+        session: widget.session,
+        orders: widget.repository,
+        tools: tools,
+        detail: detail,
+        permissions: c.permissions,
+        facilityName: c.facilityName,
+        now: widget.now,
+        onLateWrite: _onPageLateWrite,
+      ),
+      done: 'Đã lưu thay đổi của đơn ${detail.summary.code}',
+      accepted: 'Máy chủ đã nhận thay đổi',
+    );
+  }
+
+  Future<void> _addServices(ServiceRepository services) async {
+    final c = widget.controller;
+    final detail = await _reloaded(c);
+    if (detail == null || !mounted) return;
+    if (!canManageServices(detail.summary, c.permissions)) {
+      return _say(_orderChangedText);
+    }
+    await _openPage(
+      AddServicesPage(
+        session: widget.session,
+        orders: widget.repository,
+        services: services,
+        detail: detail,
+        permissions: c.permissions,
+        facilityName: c.facilityName,
+        now: widget.now,
+        onLateWrite: _onPageLateWrite,
+      ),
+      done: 'Đã thêm dịch vụ vào đơn ${detail.summary.code}',
+      accepted: 'Máy chủ đã ghi dịch vụ',
+    );
+  }
+
+  void _onPageLateWrite() {
+    if (mounted) onLateWrite();
+  }
+
+  /// Mở màn ghi đè lên chi tiết đơn, về thì tải lại đơn.
+  Future<void> _openPage(
+    Widget page, {
+    required String done,
+    required String accepted,
+  }) async {
+    final saved = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => page));
+    if (!mounted) return;
+    // Dù không lưu: màn đó có thể đã thấy bản mới hơn
+    final after = await widget.controller.reload();
+    if (!mounted || saved != true) return;
+    _say(after == null ? '$accepted. $_notReloadedText' : done);
+  }
+
+  /// Xoá dòng dịch vụ [lineId] của đơn đang xem.
+  void deleteService(int lineId) {
+    final services = widget.edit?.services;
+    if (services == null) return;
+    unawaited(
+      _startTask(_Task.deleteService, () => _deleteService(services, lineId)),
+    );
+  }
+
+  static OrderServiceLine? _serviceLine(OrderDetail? detail, int id) =>
+      detail?.serviceLines?.where((line) => line.id == id).firstOrNull;
+
+  Future<void> _deleteService(ServiceRepository services, int lineId) async {
+    final c = widget.controller;
+    final detail = await _reloaded(c);
+    if (detail == null || !mounted) return;
+    final order = detail.summary;
+    final line = _serviceLine(detail, lineId);
+    if (!canManageServices(order, c.permissions) ||
+        line == null ||
+        line.deleted ||
+        line.isExtraHour) {
+      return _say(_orderChangedText);
+    }
+    _shown = detail;
+    final (:reply, :sent, :uncertain) = await openWriteDialog<StayReply>(
+      (write) => DeleteServiceDialog(
+        order: order,
+        line: line,
+        facilityName: c.facilityName(order.facilityId),
+        send: (text, key) async {
+          if (!writeSent) await _checkBeforeSend(c, detail);
+          return write(() async {
+            await services.delete(
+              order.code,
+              lineId,
+              reason: text,
+              idempotencyKey: key,
+            );
+            return StayReply.done;
+          });
+        },
       ),
     );
+    _shown = null;
     if (!mounted) return;
-    // Dù không lưu: màn sửa có thể đã thấy bản mới hơn
-    final latest = widget.controller;
-    final after = await latest.reload();
-    if (!mounted || saved != true) return;
+    if (!_unchanged(c)) {
+      return _say(
+        uncertain || reply != null
+            ? 'Quyền của bạn vừa thay đổi. Dòng dịch vụ có thể đã được xoá, '
+                  'xem lại đơn.'
+            : _permissionsChangedText,
+      );
+    }
+    if (!sent) {
+      final latest = c.detail;
+      if (latest != null && _differs(latest, detail)) _say(_orderChangedText);
+      return;
+    }
+    orderWrites.changed();
+    final after = await c.reload();
+    if (!mounted) return;
+    if (reply == null && !uncertain) return;
+    // Người khác vừa cộng vào dòng này: máy chủ đã thay nó bằng dòng mới, lệnh
+    // xoá không bỏ được đồng nào
+    final before = {for (final l in detail.serviceLines ?? const []) l.id};
+    final deleted = _serviceLine(after, lineId)?.deleted == true;
+    final replaced = !deleted
+        ? null
+        : after?.serviceLines
+              ?.where(
+                (l) =>
+                    !l.deleted &&
+                    l.itemId == line.itemId &&
+                    l.serviceDate == line.serviceDate &&
+                    !before.contains(l.id),
+              )
+              .lastOrNull;
     _say(
       after == null
-          ? 'Máy chủ đã nhận thay đổi. Chưa tải lại được đơn, '
-                'kéo xuống để tải lại.'
-          : 'Đã lưu thay đổi của đơn ${detail.summary.code}',
+          ? reply == null
+                ? 'Dòng ${line.name} có thể đã được xoá. $_notReloadedText'
+                : 'Máy chủ đã nhận lệnh xoá. $_notReloadedText'
+          : replaced != null
+          ? 'Dòng ${line.name} bạn chọn không còn, nhưng đơn vừa có dòng mới '
+                '${replaced.name} × ${replaced.quantity} đang tính tiền. '
+                'Xem lại mục Dịch vụ.'
+          // Có thể do người khác xoá trước: máy chủ không trả ai xoá
+          : deleted
+          ? 'Dòng ${line.name} đã được xoá'
+          : 'Chưa thấy dòng ${line.name} được xoá. Xem lại rồi bấm lại.',
     );
   }
 
@@ -389,7 +520,7 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
           facilityName: facilityName,
           now: widget.now(),
           send: (key) async {
-            if (!writeSent) await _checkBeforeNoShow(c, detail);
+            if (!writeSent) await _checkBeforeSend(c, detail);
             return reply(
               write,
               () => repository.noShow(
@@ -487,9 +618,9 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
     );
   }
 
-  /// Thu tiền không đổi phiên bản đơn, nên máy chủ không biết số giữ lại đã khác
-  /// số vừa nêu trong hộp. Đơn đổi thì [_onLoaded] gỡ hộp.
-  Future<void> _checkBeforeNoShow(
+  /// Thu tiền, dịch vụ không đổi phiên bản đơn, nên máy chủ không biết số tiền đã
+  /// khác số vừa nêu trong hộp. Đơn đổi thì [_onLoaded] gỡ hộp.
+  Future<void> _checkBeforeSend(
     OrderDetailController c,
     OrderDetail shown,
   ) async {
@@ -518,12 +649,21 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
       final actions = order == null
           ? const <StayAction>[]
           : StayAction.of(order, widget.user.permissions, widget.now());
-      final notice = _notice;
+      final notice = _task == _Task.deleteService && _shown == null
+          ? 'Đang tải lại đơn…'
+          : _notice;
       final tools =
           order != null && canEditOrder(order, widget.user.permissions)
           ? widget.edit
           : null;
-      if (actions.isEmpty && tools == null && notice == null) {
+      final services =
+          order != null && canManageServices(order, widget.user.permissions)
+          ? widget.edit?.services
+          : null;
+      if (actions.isEmpty &&
+          tools == null &&
+          services == null &&
+          notice == null) {
         return const SizedBox.shrink();
       }
       final blocked = {for (final a in actions) a: ?a.blockedReason(order!)};
@@ -536,9 +676,24 @@ class _StayActionsState extends State<StayActions> with WriteDialogHost {
       final small = [
         if (tools != null)
           OutlinedButton.icon(
-            onPressed: _busy ? null : () => _startEdit(tools),
+            onPressed: _busy
+                ? null
+                : () => _startTask(_Task.edit, () => _edit(tools)),
             icon: const Icon(Icons.edit_outlined),
-            label: Text(_editing ? 'Đang tải lại đơn…' : 'Sửa đơn'),
+            label: Text(_task == _Task.edit ? 'Đang tải lại đơn…' : 'Sửa đơn'),
+          ),
+        if (services != null)
+          OutlinedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _startTask(
+                    _Task.addServices,
+                    () => _addServices(services),
+                  ),
+            icon: const Icon(Icons.add_shopping_cart_outlined),
+            label: Text(
+              _task == _Task.addServices ? 'Đang tải lại đơn…' : 'Thêm dịch vụ',
+            ),
           ),
         for (final a in actions)
           if (a._closesOrder) _button(a, blocked: blocked.containsKey(a)),

@@ -262,12 +262,14 @@ class OrderPayment {
 class OrderServiceLine {
   const OrderServiceLine({
     required this.id,
+    required this.itemId,
     required this.name,
     required this.quantity,
     required this.unitPrice,
     required this.lineTotal,
     required this.serviceDate,
     required this.createdBy,
+    this.createdAt,
     this.extraHourFrom,
     this.extraHourTo,
     this.note,
@@ -277,12 +279,14 @@ class OrderServiceLine {
 
   factory OrderServiceLine.fromJson(JsonObject o) => OrderServiceLine(
     id: o.required<int>('id'),
+    itemId: o.required<int>('serviceItemId'),
     name: o.required<String>('serviceName'),
     quantity: o.required<int>('quantity'),
     unitPrice: o.required<int>('unitPrice'),
     lineTotal: o.required<int>('lineTotal'),
     serviceDate: _date(o.required<String>('serviceDate')),
     createdBy: o.optional<String>('createdBy') ?? '',
+    createdAt: o.optionalInstant('createdAt'),
     extraHourFrom: o.optionalInstant('extraHourFrom'),
     extraHourTo: o.optionalInstant('extraHourTo'),
     note: o.optional<String>('note'),
@@ -297,6 +301,9 @@ class OrderServiceLine {
   }
 
   final int id;
+
+  /// Mã dịch vụ trong danh mục.
+  final int itemId;
   final String name;
   final int quantity;
   final int unitPrice;
@@ -305,13 +312,18 @@ class OrderServiceLine {
   /// Ngày Việt Nam.
   final DateTime serviceDate;
   final String createdBy;
+  final DateTime? createdAt;
+
+  /// Chỉ dòng phí thêm giờ mới có.
   final DateTime? extraHourFrom;
   final DateTime? extraHourTo;
   final String? note;
 
-  /// Lý do xoá.
+  /// Lý do thêm giờ. Lý do xoá thì máy chủ có lưu nhưng không trả.
   final String? reason;
   final bool deleted;
+
+  bool get isExtraHour => extraHourFrom != null;
 }
 
 /// Phòng khác cùng lần đặt.

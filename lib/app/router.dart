@@ -230,6 +230,7 @@ class _TabRoute extends StatelessWidget {
         editTools = (
           bookings: dependencies.bookings,
           rooms: dependencies.roomSearch,
+          services: dependencies.services,
           openOrder: openOrder,
         );
         final origin = this.origin;

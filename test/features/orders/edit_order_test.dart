@@ -11,6 +11,7 @@ import 'package:ngonhome_mobile/features/orders/data/order_repository.dart';
 import 'package:ngonhome_mobile/features/orders/ui/edit_order_page.dart';
 import 'package:ngonhome_mobile/features/orders/ui/order_detail_page.dart';
 import 'package:ngonhome_mobile/features/room_search/data/room_search_repository.dart';
+import 'package:ngonhome_mobile/features/services/data/service_repository.dart';
 
 import '../../core/support/fake_server.dart';
 import '../auth/ui/ui_test_support.dart';
@@ -154,6 +155,7 @@ void main() {
           edit: (
             bookings: HttpBookingRepository(server.api),
             rooms: HttpRoomSearchRepository(server.api),
+            services: HttpServiceRepository(server.api),
             openOrder: (_, code) => opened.add(code),
           ),
         ),

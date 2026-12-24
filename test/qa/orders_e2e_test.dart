@@ -105,7 +105,14 @@ QaServer _server({
       ],
       lines: const [
         QaLine(1, 'Nước mẫu', 2, 50000),
-        QaLine(2, 'Món mẫu', 1, 77000, deleted: true, reason: 'Khách trả lại'),
+        QaLine(
+          2,
+          'Món mẫu',
+          1,
+          77000,
+          deleted: true,
+          deleteReason: 'Khách trả lại',
+        ),
       ],
     ),
     // Quá giờ trả, đủ tiền
@@ -932,7 +939,7 @@ void main() {
         ...['302 (đơn 202)', '14:10 22/12/2026', '14:00 25/12/2026 (đơn 204)'],
         ...['Mã giao dịch: GD-MAU', 'Đã đảo, không còn tính'],
         ...['Đảo khoản 12', 'Lý do: Thu nhầm mẫu', 'Nước mẫu × 2'],
-        'Đã xoá, không tính tiền. Lý do: Khách trả lại',
+        'Đã xoá, không tính tiền',
       ].where((t) => !t.contains('đơn 204'))) {
         expect(find.text(text), findsWidgets, reason: text);
       }
@@ -1376,7 +1383,7 @@ void main() {
       await _decode(app);
       expect(tester.takeException(), isNull);
       await _back(app);
-      await readToEnd(find.textContaining('Khách trả lại'));
+      await readToEnd(find.text('Đã xoá, không tính tiền'));
       await _back(app);
       await _go(app, 'Đơn quá giờ');
       await readToEnd(find.text('Đơn 203'));

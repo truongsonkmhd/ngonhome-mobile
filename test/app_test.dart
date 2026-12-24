@@ -819,6 +819,130 @@ void main() {
     });
   });
 
+  group('F005: Tổng quan, Cảnh báo, Thêm:', () {
+    Future<void> openMore(WidgetTester tester, String label) async {
+      await _tapTab(tester, 'Thêm');
+      await tester.tap(find.widgetWithText(ListTile, label));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('T11: lễ tân vẫn mở đầu ở Lịch out, vào từ Thêm, Back về Thêm '
+        'rồi thoát; chỉ gửi GET', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      final exits = _recordExits(tester);
+      expect(scheduleTitle, findsOneWidget);
+      expect(tabLabel('Tổng quan'), findsNothing);
+      app.server.requests.clear();
+
+      await openMore(tester, 'Tổng quan');
+      expect(overviewTitle, findsOneWidget);
+      expect(find.text('11'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(moreTitle, findsOneWidget);
+      expect(exits, isEmpty);
+
+      await openMore(tester, 'Cảnh báo');
+      expect(find.text('Cảnh báo mẫu của 1'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(moreTitle, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      expect(exits, hasLength(1));
+      expect(app.server.requests.map((r) => r.method).toSet(), {'GET'});
+    });
+
+    testWidgets('T11: ở màn con, bấm lại thẻ Thêm thì về Thêm', (tester) async {
+      await _openAs(tester, _receptionist);
+      await openMore(tester, 'Tổng quan');
+      await _tapTab(tester, 'Thêm');
+      expect(moreTitle, findsOneWidget);
+    });
+
+    testWidgets('T9: ô Cảnh báo mở Cảnh báo, Back về Tổng quan', (
+      tester,
+    ) async {
+      await _openAs(tester, _receptionist);
+      await openMore(tester, 'Tổng quan');
+      await tester.tap(find.text('Cảnh báo đang mở'));
+      await tester.pumpAndSettle();
+      expect(alertsTitle, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(overviewTitle, findsOneWidget);
+    });
+
+    testWidgets('T9: ô Phòng bẩn mở Dọn phòng đã lọc phòng bẩn', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      final exits = _recordExits(tester);
+      app.dependencies.overviewFacilityMemory.save(1, 1);
+      await openMore(tester, 'Tổng quan');
+      await tester.tap(find.text('Phòng bẩn'));
+      await tester.pumpAndSettle();
+      expect(roomsTitle, findsOneWidget);
+      expect(find.text('Phòng 301'), findsOneWidget);
+      expect(find.text('Phòng 401'), findsNothing);
+      final filter = app.dependencies.roomBoardFilterMemory.read(1);
+      expect(filter?.facilityId, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(overviewTitle, findsOneWidget);
+      expect(exits, isEmpty);
+    });
+
+    testWidgets('T9: thiếu quyền đọc danh sách phòng thì ô Phòng bẩn chỉ để '
+        'xem', (tester) async {
+      await _openAs(tester, {'housekeeping.mark_clean', 'booking.view'});
+      await _tapTab(tester, 'Tổng quan');
+      await tester.tap(find.text('Phòng bẩn'));
+      await tester.pumpAndSettle();
+      expect(overviewTitle, findsOneWidget);
+    });
+
+    testWidgets('T10: quản lý nhóm dọn không có màn, liên kết bị đưa về', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {
+        ..._cleaner,
+        'booking.view',
+        'housekeeping.view_all_tasks',
+      });
+      for (final location in ['/tong-quan', '/canh-bao', '/them']) {
+        await _sendLink(tester, location);
+        await tester.pumpAndSettle();
+        expect(roomsTitle, findsOneWidget, reason: location);
+      }
+      expect(app.server.to(dashboardPath), isEmpty);
+      expect(app.server.to(alertsPath), isEmpty);
+    });
+
+    testWidgets('T12: đăng xuất từ Thêm, người sau không thấy cơ sở đã lọc', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      app.dependencies.overviewFacilityMemory.save(1, 2);
+      await _tapTab(tester, 'Thêm');
+      await tester.tap(find.text('Đăng xuất'));
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+      expect(app.server.store.token, isNull);
+      expect(app.dependencies.overviewFacilityMemory.read(1), isNull);
+    });
+
+    testWidgets('T12: hết phiên ở Cảnh báo thì gỡ màn ngay', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await openMore(tester, 'Cảnh báo');
+      app.sessionsAlive = false;
+      await tester.pump(const Duration(seconds: 30));
+      await _pumpUntilSignedOut(tester, app);
+      expect(find.text('Cảnh báo mẫu của 1'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+  });
+
   group('C33: Dọn phòng', () {
     testWidgets('người sau không thấy phòng, câu báo, bộ lọc của người trước', (
       tester,

@@ -17,6 +17,8 @@ const cleaningTasksPath = '/api/cleaning-tasks';
 const availabilityPath = '/api/availability';
 const suggestionsPath = '/api/room-suggestions';
 const quotePath = '/api/quote-message';
+const dashboardPath = '/api/dashboard';
+const alertsPath = '/api/alerts';
 
 /// Báo sạch, báo bẩn phòng 301. Máy chủ giả nhận lệnh nhưng không đổi phòng.
 const statusPath = '/api/rooms/301/housekeeping-status';
@@ -129,6 +131,30 @@ class TestApp {
           'warnings': <String>[],
         }),
       ),
+      dashboardPath: _authed(
+        (id, _) => jsonResponse({
+          'occupiedRooms': 10 + id,
+          'arrivalsToday': 3,
+          'departuresToday': 4,
+          'dirtyRooms': 2,
+          'openAlerts': 1,
+          if (permissions.contains('money.view')) 'outstandingTotal': 1500000,
+        }),
+      ),
+      alertsPath: _authed(
+        (id, _) => jsonResponse({
+          'items': [
+            {
+              'id': id,
+              'kind': 'NO_SHOW',
+              'subjectKey': 'mau',
+              'message': 'Cảnh báo mẫu của $id',
+              'openedAt': '2026-12-23T02:15:00Z',
+            },
+          ],
+          'count': 1,
+        }),
+      ),
       facilitiesPath: _authed(
         (_, _) => jsonResponse({
           'items': [
@@ -238,6 +264,9 @@ final loginButton = find.widgetWithText(FilledButton, 'Đăng nhập');
 final scheduleTitle = find.widgetWithText(AppBar, 'Lịch out');
 final roomsTitle = find.widgetWithText(AppBar, 'Dọn phòng');
 final searchTitle = find.widgetWithText(AppBar, 'Tìm phòng');
+final overviewTitle = find.widgetWithText(AppBar, 'Tổng quan');
+final alertsTitle = find.widgetWithText(AppBar, 'Cảnh báo');
+final moreTitle = find.widgetWithText(AppBar, 'Thêm');
 final tabBar = find.byType(NavigationBar);
 
 /// Nhãn thẻ trên thanh dưới.

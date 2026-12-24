@@ -18,18 +18,24 @@ const _create = 'booking.create';
 const _rooms = AppTab.housekeeping;
 const _schedule = AppTab.checkoutSchedule;
 const _search = AppTab.roomSearch;
+const _overview = AppTab.overview;
+const _alerts = AppTab.alerts;
+const _more = AppTab.more;
 
 Future<List<AppTab>> _pumpBar(
   WidgetTester tester, {
   AppTab current = _rooms,
+  List<AppTab> tabs = AppTab.values,
+  bool canReselect = false,
 }) async {
   final selected = <AppTab>[];
   await tester.pumpWidget(
     testApp(
       Scaffold(
         bottomNavigationBar: AppTabBar(
-          tabs: AppTab.values,
+          tabs: tabs,
           current: current,
+          canReselect: canReselect,
           onSelected: selected.add,
         ),
       ),
@@ -41,12 +47,17 @@ Future<List<AppTab>> _pumpBar(
 void main() {
   for (final (name, permissions, tabs, home) in [
     ('C28: chỉ báo sạch', {_clean}, [_rooms], _rooms),
-    ('C28: chỉ báo bẩn', {_dirty, _view, _create}, [_rooms, _search], _rooms),
-    ('G10: chỉ xem đơn', {_view}, [_search], _search),
+    (
+      'C28: chỉ báo bẩn',
+      {_dirty, _view, _create},
+      [_rooms, _search, _overview, _alerts],
+      _rooms,
+    ),
+    ('G10: chỉ xem đơn', {_view}, [_search, _overview, _alerts], _search),
     (
       'G10: xem đơn và lịch out',
       {_short, _view},
-      [_schedule, _search],
+      [_schedule, _search, _overview, _alerts],
       _schedule,
     ),
     ('C29: chỉ xem lịch out', {_short, _full}, [_schedule], _schedule),
@@ -60,7 +71,7 @@ void main() {
     (
       'C30: lễ tân',
       {_short, _full, _clean, _dirty, _view, _create},
-      [_rooms, _schedule, _search],
+      [_rooms, _schedule, _search, _more],
       _schedule,
     ),
     (
@@ -72,13 +83,13 @@ void main() {
     (
       'C30: chủ có mọi quyền',
       {_short, _full, _clean, _dirty, _view, _create, _lead},
-      [_rooms, _schedule, _search],
+      [_rooms, _schedule, _search, _more],
       _schedule,
     ),
     (
       'C30: xem đơn, không tạo đơn, không quản lý nhóm dọn',
       {_short, _clean, _view},
-      [_rooms, _schedule, _search],
+      [_rooms, _schedule, _search, _more],
       _schedule,
     ),
     (
@@ -104,6 +115,33 @@ void main() {
     expect(selected, isEmpty);
     await tester.tap(find.text('Lịch out'));
     expect(selected, [_schedule]);
+  });
+
+  test('T11: màn không đủ chỗ nằm trong Thêm, không màn nào mất', () {
+    const receptionist = {_short, _clean, _view, _create};
+    expect(overflowFor(receptionist), [_overview, _alerts]);
+    for (final permissions in [
+      receptionist,
+      {_view},
+      {_short, _view},
+      {_short, _clean},
+      {_short, _clean, _view, _lead},
+      <String>{},
+    ]) {
+      final tabs = tabsFor(permissions);
+      expect(tabs.length, lessThanOrEqualTo(4));
+      expect([
+        ...tabs.where((t) => t != _more),
+        ...overflowFor(permissions),
+      ], screensFor(permissions));
+      expect(tabs.contains(_more), overflowFor(permissions).isNotEmpty);
+    }
+  });
+
+  testWidgets('T11: đang ở màn con thì bấm lại thẻ có báo', (tester) async {
+    final selected = await _pumpBar(tester, current: _more, canReselect: true);
+    await tester.tap(find.text('Thêm'));
+    expect(selected, [_more]);
   });
 
   testWidgets('C35: thanh dưới đọc tên thẻ và thẻ đang mở', (tester) async {
@@ -137,12 +175,20 @@ void main() {
       testWidgets('chữ ${(scale * 100).round()}%', (tester) async {
         useSmallScreenLargeText(tester);
         tester.platformDispatcher.textScaleFactorTestValue = scale;
-        for (final current in AppTab.values) {
-          await _pumpBar(tester, current: current);
+        // Các thanh dưới dài nhất có thật
+        for (final (tabs, current) in [
+          for (final tabs in [
+            tabsFor({_short, _clean, _view, _create}),
+            tabsFor({_short, _view}),
+            tabsFor({_dirty, _view, _create}),
+          ])
+            for (final tab in tabs) (tabs, tab),
+        ]) {
+          await _pumpBar(tester, tabs: tabs, current: current);
           await tester.pumpAndSettle();
           expectNoClippedText(tester);
           final bar = tester.getRect(find.byType(NavigationBar));
-          for (final tab in AppTab.values) {
+          for (final tab in tabs) {
             final destination = find.widgetWithText(
               NavigationDestination,
               tab.label,

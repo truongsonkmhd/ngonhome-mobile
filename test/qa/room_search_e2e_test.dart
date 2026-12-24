@@ -677,13 +677,13 @@ void main() {
       expect(server.calls, isEmpty);
     });
 
-    qaTest('chỉ có booking.view: vào thẳng Tìm phòng, không thanh dưới', (
+    qaTest('chỉ có booking.view: vào thẳng Tìm phòng, không có Lịch out', (
       tester,
     ) async {
       final server = _server(permissions: {permBooking});
       _tallScreen(tester);
       final app = await QaApp.signedIn(tester, server, landing: _searchBar);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(_tab('Lịch out'), findsNothing);
       await _searchDefault(app);
       expect(find.text('Phòng 302'), findsOneWidget);
       expect(server.schedules, isEmpty);

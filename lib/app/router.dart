@@ -6,6 +6,10 @@ import '../features/auth/ui/change_password_page.dart';
 import '../features/auth/ui/login_page.dart';
 import '../features/checkout_schedule/ui/checkout_schedule_page.dart';
 import '../features/housekeeping/ui/housekeeping_page.dart';
+import '../features/housekeeping/ui/room_board_filter.dart';
+import '../features/more/more_page.dart';
+import '../features/overview/ui/alerts_page.dart';
+import '../features/overview/ui/overview_page.dart';
 import '../features/room_search/ui/room_search_page.dart';
 import 'app_tabs.dart';
 import 'dependencies.dart';
@@ -18,16 +22,31 @@ abstract final class AppRoutes {
   static const housekeeping = '/don-phong';
   static const checkoutSchedule = '/lich-out';
   static const roomSearch = '/tim-phong';
+  static const overview = '/tong-quan';
+  static const alerts = '/canh-bao';
+  static const more = '/them';
+
+  /// Màn mở từ ô số ở Tổng quan, để Back về lại Tổng quan.
+  static String fromOverview(AppTab tab) =>
+      '${ofTab(tab)}?$_from=$_fromOverview';
+  static const _from = 'tu';
+  static const _fromOverview = 'tong-quan';
+
+  static bool isFromOverview(Uri uri) =>
+      uri.queryParameters[_from] == _fromOverview;
 
   static String ofTab(AppTab tab) => switch (tab) {
     AppTab.housekeeping => housekeeping,
     AppTab.checkoutSchedule => checkoutSchedule,
     AppTab.roomSearch => roomSearch,
+    AppTab.overview => overview,
+    AppTab.alerts => alerts,
+    AppTab.more => more,
   };
 }
 
 /// Nơi được tới khi đang ở [open] mà muốn sang [requested]. Đăng nhập rồi thì
-/// chỉ vào được thẻ có quyền, không thì ở lại thẻ đang mở, chưa mở thẻ nào thì
+/// chỉ vào được màn có quyền, không thì ở lại màn đang mở, chưa mở màn nào thì
 /// về màn mở đầu. Ba trạng thái còn lại, mỗi trạng thái chỉ có đúng một màn.
 String _locationFor(
   SessionController session, {
@@ -43,7 +62,10 @@ String _locationFor(
       return AppRoutes.changePassword;
     case SessionStatus.signedIn:
       final permissions = session.user?.permissions ?? const <String>{};
-      final allowed = tabsFor(permissions).map(AppRoutes.ofTab);
+      final allowed = {
+        ...screensFor(permissions),
+        ...tabsFor(permissions),
+      }.map(AppRoutes.ofTab);
       if (allowed.contains(requested)) return requested;
       if (allowed.contains(open)) return open;
       return AppRoutes.ofTab(homeTabFor(permissions));
@@ -58,11 +80,12 @@ String _locationFor(
 GoRouter createAppRouter(AppDependencies dependencies) {
   final session = dependencies.session;
 
-  GoRoute route(String path, Widget child) => GoRoute(
+  GoRoute routeOf(String path, Widget Function(Uri uri) child) => GoRoute(
     path: path,
     pageBuilder: (_, state) =>
-        NoTransitionPage<void>(key: state.pageKey, child: child),
+        NoTransitionPage<void>(key: state.pageKey, child: child(state.uri)),
   );
+  GoRoute route(String path, Widget child) => routeOf(path, (_) => child);
 
   late final GoRouter router;
   // Đường lạ không khớp route nào cũng qua redirect
@@ -95,7 +118,14 @@ GoRouter createAppRouter(AppDependencies dependencies) {
         ),
         routes: [
           for (final tab in AppTab.values)
-            route(AppRoutes.ofTab(tab), _TabRoute(dependencies, tab)),
+            routeOf(
+              AppRoutes.ofTab(tab),
+              (uri) => _TabRoute(
+                dependencies,
+                tab,
+                fromOverview: AppRoutes.isFromOverview(uri),
+              ),
+            ),
         ],
       ),
     ],
@@ -122,10 +152,11 @@ class _SignedInShell extends StatelessWidget {
 /// Màn của một thẻ. Mỗi phiên một màn mới, không dùng lại State của người
 /// trước.
 class _TabRoute extends StatelessWidget {
-  const _TabRoute(this.dependencies, this.tab);
+  const _TabRoute(this.dependencies, this.tab, {required this.fromOverview});
 
   final AppDependencies dependencies;
   final AppTab tab;
+  final bool fromOverview;
 
   @override
   Widget build(BuildContext context) {
@@ -134,13 +165,26 @@ class _TabRoute extends StatelessWidget {
       listenable: session,
       builder: (context, _) {
         final key = ValueKey((session.user?.id, session.epoch));
-        final tabs = tabsFor(session.user?.permissions ?? const {});
+        final permissions = session.user?.permissions ?? const <String>{};
+        final tabs = tabsFor(permissions);
+        final isTab = tabs.contains(tab);
+        void open(AppTab tab) => context.go(AppRoutes.ofTab(tab));
+        final canReturn =
+            fromOverview &&
+            tab != AppTab.overview &&
+            screensFor(permissions).contains(AppTab.overview);
+        final onBack = canReturn
+            ? () => open(AppTab.overview)
+            : isTab
+            ? null
+            : () => open(AppTab.more);
         final bottomBar = tabs.length < 2
             ? null
             : AppTabBar(
                 tabs: tabs,
-                current: tab,
-                onSelected: (tab) => context.go(AppRoutes.ofTab(tab)),
+                current: isTab ? tab : AppTab.more,
+                canReselect: !isTab,
+                onSelected: open,
               );
         return switch (tab) {
           AppTab.housekeeping => HousekeepingPage(
@@ -149,6 +193,7 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.housekeeping,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.roomBoardFilterMemory,
+            onBack: onBack,
             bottomBar: bottomBar,
           ),
           AppTab.checkoutSchedule => CheckoutSchedulePage(
@@ -164,6 +209,51 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.roomSearch,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.roomSearchMemory,
+            bottomBar: bottomBar,
+          ),
+          AppTab.overview => OverviewPage(
+            key: key,
+            session: session,
+            repository: dependencies.overview,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.overviewFacilityMemory,
+            onOpenAlerts: () =>
+                context.go(AppRoutes.fromOverview(AppTab.alerts)),
+            onOpenDirtyRooms:
+                // Danh sách phòng còn cần quyền này
+                screensFor(permissions).contains(AppTab.housekeeping) &&
+                    permissions.contains('checkout_schedule.view_short')
+                ? (facilityId) {
+                    final user = session.user;
+                    if (user == null) return;
+                    // Như web: mở đúng danh sách của ô số, cùng cơ sở
+                    dependencies.roomBoardFilterMemory.save(
+                      user.id,
+                      RoomBoardFilter(
+                        chip: RoomChip.dirty,
+                        facilityId: facilityId,
+                      ),
+                    );
+                    context.go(AppRoutes.fromOverview(AppTab.housekeeping));
+                  }
+                : null,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.alerts => AlertsPage(
+            key: key,
+            session: session,
+            repository: dependencies.overview,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.overviewFacilityMemory,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.more => MorePage(
+            key: key,
+            session: session,
+            screens: overflowFor(permissions),
+            onOpen: open,
             bottomBar: bottomBar,
           ),
         };

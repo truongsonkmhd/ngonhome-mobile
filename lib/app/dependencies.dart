@@ -8,6 +8,8 @@ import '../features/checkout_schedule/data/checkout_schedule_repository.dart';
 import '../features/checkout_schedule/ui/checkout_schedule_filter.dart';
 import '../features/housekeeping/data/housekeeping_repository.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
+import '../features/overview/data/overview_repository.dart';
+import '../features/overview/ui/live_controller.dart';
 import '../features/room_search/data/room_search_repository.dart';
 import '../features/room_search/ui/room_search_form.dart';
 
@@ -28,6 +30,7 @@ class AppDependencies {
     checkoutSchedules = HttpCheckoutScheduleRepository(api);
     housekeeping = HttpHousekeepingRepository(api);
     roomSearch = HttpRoomSearchRepository(api);
+    overview = HttpOverviewRepository(api);
     session.addListener(_onSessionChanged);
   }
 
@@ -36,9 +39,11 @@ class AppDependencies {
   late final CheckoutScheduleRepository checkoutSchedules;
   late final HousekeepingRepository housekeeping;
   late final RoomSearchRepository roomSearch;
+  late final OverviewRepository overview;
   final checkoutFilterMemory = CheckoutScheduleFilterMemory();
   final roomBoardFilterMemory = RoomBoardFilterMemory();
   final roomSearchMemory = RoomSearchMemory();
+  final overviewFacilityMemory = OverviewFacilityMemory();
 
   /// Tự đăng xuất thì quên bộ lọc. Hết phiên thì giữ, để cùng người đó đăng
   /// nhập lại vẫn còn lựa chọn cũ.
@@ -48,6 +53,7 @@ class AppDependencies {
       checkoutFilterMemory.clear();
       roomBoardFilterMemory.clear();
       roomSearchMemory.clear();
+      overviewFacilityMemory.clear();
     }
   }
 

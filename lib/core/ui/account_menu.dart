@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
@@ -13,14 +15,24 @@ class AccountScaffold extends StatefulWidget {
     super.key,
     required this.session,
     required this.title,
+    this.onBack,
     this.bottomBar,
     required this.body,
   });
 
   final SessionController session;
   final String title;
+
+  /// Khác null thì thanh trên có nút quay lại, và Back của Android gọi hàm này
+  /// thay vì thoát app.
+  final VoidCallback? onBack;
   final Widget? bottomBar;
   final Widget Function(BuildContext context, CurrentUser user) body;
+
+  /// Đăng xuất từ trong thân của [AccountScaffold], như menu tài khoản.
+  static void logout(BuildContext context) => unawaited(
+    context.findAncestorStateOfType<_AccountScaffoldState>()?._logout(),
+  );
 
   @override
   State<AccountScaffold> createState() => _AccountScaffoldState();
@@ -43,8 +55,18 @@ class _AccountScaffoldState extends State<AccountScaffold> {
       // Phiên vừa kết thúc mà màn chưa kịp đóng: không để lại dữ liệu
       final user = widget.session.user;
       final bottomBar = widget.bottomBar;
-      return Scaffold(
+      final onBack = widget.onBack;
+      final scaffold = Scaffold(
         appBar: AppBar(
+          leading: onBack == null
+              ? null
+              : IgnorePointer(
+                  ignoring: _loggingOut,
+                  child: ExcludeSemantics(
+                    excluding: _loggingOut,
+                    child: BackButton(onPressed: onBack),
+                  ),
+                ),
           title: Text(widget.title),
           actions: [
             if (user != null)
@@ -87,6 +109,14 @@ class _AccountScaffoldState extends State<AccountScaffold> {
                   child: bottomBar,
                 ),
               ),
+      );
+      if (onBack == null) return scaffold;
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (_, _) {
+          if (!_loggingOut) onBack();
+        },
+        child: scaffold,
       );
     },
   );

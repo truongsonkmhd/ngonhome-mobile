@@ -16,6 +16,7 @@ class HousekeepingPage extends StatelessWidget {
     required this.schedules,
     required this.memory,
     this.now,
+    this.onBack,
     this.bottomBar,
   });
 
@@ -24,12 +25,14 @@ class HousekeepingPage extends StatelessWidget {
   final CheckoutScheduleRepository schedules;
   final RoomBoardFilterMemory memory;
   final DateTime Function()? now;
+  final VoidCallback? onBack;
   final Widget? bottomBar;
 
   @override
   Widget build(BuildContext context) => AccountScaffold(
     session: session,
     title: 'Dọn phòng',
+    onBack: onBack,
     bottomBar: bottomBar,
     body: (_, user) => RoomBoardPanel(
       repository: repository,

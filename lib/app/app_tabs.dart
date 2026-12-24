@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
-/// Các thẻ của app, theo thứ tự trên thanh dưới.
+/// Các màn của app, màn hay dùng trên điện thoại đứng trước.
 enum AppTab {
   housekeeping(
     'Dọn phòng',
@@ -16,7 +16,12 @@ enum AppTab {
     Icons.event_available_outlined,
     Icons.event_available,
   ),
-  roomSearch('Tìm phòng', Icons.search_outlined, Icons.search);
+  roomSearch('Tìm phòng', Icons.search_outlined, Icons.search),
+  overview('Tổng quan', Icons.dashboard_outlined, Icons.dashboard),
+  alerts('Cảnh báo', Icons.warning_amber_outlined, Icons.warning_amber),
+
+  /// Danh sách các màn không đủ chỗ trên thanh dưới.
+  more('Thêm', Icons.more_horiz, Icons.more_horiz);
 
   const AppTab(this.label, this.icon, this.selectedIcon);
 
@@ -25,17 +30,41 @@ enum AppTab {
   final IconData selectedIcon;
 }
 
-/// Các thẻ người này được mở, có thể rỗng.
-List<AppTab> tabsFor(Set<String> permissions) => [
+/// Các màn người này được mở, có thể rỗng. Không kể [AppTab.more].
+List<AppTab> screensFor(Set<String> permissions) => [
   if (permissions.contains('housekeeping.mark_clean') ||
       permissions.contains('housekeeping.mark_dirty'))
     AppTab.housekeeping,
   if (permissions.contains('checkout_schedule.view_short'))
     AppTab.checkoutSchedule,
-  // Tạm ẩn với quản lý nhóm dọn, chờ chủ chốt: docs/flutter-migration/F003.md
-  if (permissions.contains('booking.view') && !_isCleaningLead(permissions))
+  // Tạm ẩn với quản lý nhóm dọn, chờ chủ chốt: F003.md, F005.md
+  if (permissions.contains('booking.view') &&
+      !_isCleaningLead(permissions)) ...[
     AppTab.roomSearch,
+    AppTab.overview,
+    AppTab.alerts,
+  ],
 ];
+
+/// Màn 360 dp chữ to chỉ đủ chỗ cho bốn thẻ.
+const _maxTabs = 4;
+
+/// Các thẻ trên thanh dưới. Không đủ chỗ thì thẻ cuối là [AppTab.more].
+List<AppTab> tabsFor(Set<String> permissions) {
+  final screens = screensFor(permissions);
+  return screens.length <= _maxTabs
+      ? screens
+      : [...screens.take(_maxTabs - 1), AppTab.more];
+}
+
+/// Các màn phải mở từ [AppTab.more].
+List<AppTab> overflowFor(Set<String> permissions) {
+  final tabs = tabsFor(permissions);
+  return [
+    for (final screen in screensFor(permissions))
+      if (!tabs.contains(screen)) screen,
+  ];
+}
 
 /// Quản lý nhóm dọn: xem việc của mọi người nhưng không tạo đơn.
 bool _isCleaningLead(Set<String> permissions) =>
@@ -64,13 +93,17 @@ class AppTabBar extends StatelessWidget {
     required this.tabs,
     required this.current,
     required this.onSelected,
+    this.canReselect = false,
   });
 
   final List<AppTab> tabs;
   final AppTab current;
 
-  /// Không gọi khi bấm lại thẻ đang mở.
+  /// Không gọi khi bấm lại thẻ đang mở, trừ khi [canReselect].
   final ValueChanged<AppTab> onSelected;
+
+  /// Đang ở màn con của thẻ [current], bấm lại để về màn chính của thẻ.
+  final bool canReselect;
 
   @override
   Widget build(BuildContext context) {
@@ -128,7 +161,7 @@ class AppTabBar extends StatelessWidget {
         ),
         selectedIndex: tabs.indexOf(current),
         onDestinationSelected: (i) {
-          if (tabs[i] != current) onSelected(tabs[i]);
+          if (canReselect || tabs[i] != current) onSelected(tabs[i]);
         },
         destinations: [
           for (final tab in tabs)

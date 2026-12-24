@@ -3,10 +3,11 @@
 // CheckoutScheduleService, HousekeepingService, CleaningTaskService,
 // ServiceItemService, IdempotencyService, phần tìm phòng trống của
 // BookingQueryService, PricingService, và gợi ý, báo giá, ảnh phòng của
-// GuestMessageService, VietQr, RoomProfileService. Không dùng lại đồ giả của
-// các test khác.
-// Không dựng: phạm vi cơ sở của người dùng, đơn chưa xếp phòng, báo xong từng
-// việc dọn, bảng giá thật (giá là số đặt sẵn ở phòng).
+// GuestMessageService, VietQr, RoomProfileService, và DashboardService,
+// AlertService. Không dùng lại đồ giả của các test khác.
+// Không dựng: phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
+// thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
+// Đơn chưa xếp phòng chỉ có ở Tổng quan và Cảnh báo.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -164,6 +165,8 @@ class QaBooking {
     this.status = 'NEW',
     DateTime? actualOut,
     this.guestName = 'Khách Mẫu B',
+    this.balance = 0,
+    this.unassigned = false,
   }) : checkIn = _seconds(checkIn),
        checkOut = _seconds(checkOut),
        actualOut = status == 'COMPLETED'
@@ -180,7 +183,14 @@ class QaBooking {
   DateTime? actualOut;
   final String guestName;
 
+  /// Còn lại, đồng; âm là thu thừa.
+  int balance;
+
+  /// Đang nằm ở "Phòng chưa xếp".
+  bool unassigned;
+
   bool get _closed => status == 'CANCELLED' || status == 'NO_SHOW';
+  bool get _open => status == 'NEW' || status == 'IN_STAY';
 }
 
 /// Một dòng cleaning_task.
@@ -234,6 +244,32 @@ class _TaskView {
   String get status => row?.status ?? 'PENDING';
   int get version => row?.version ?? 0;
   int? get assigneeId => row?.assigneeId;
+}
+
+/// Một dòng alert.
+class QaAlert {
+  QaAlert(
+    this.id,
+    this.kind,
+    this.subjectKey, {
+    required this.openedAt,
+    this.facilityId = 1,
+    this.orderCode,
+    this.roomId,
+    this.message,
+  });
+
+  final int id;
+  final String kind;
+  final String subjectKey;
+  final int facilityId;
+  final int? orderCode;
+  final int? roomId;
+  final DateTime openedAt;
+
+  /// Câu của loại mà bản máy chủ đang chép chưa có.
+  final String? message;
+  bool resolved = false;
 }
 
 /// Một lần bảng phòng thật sự bị ghi.
@@ -393,7 +429,13 @@ class QaServer extends http.BaseClient {
   /// Máy chủ lỡ trả giá phòng cho người thiếu money.view.
   bool leakPrice = false;
 
+  /// Máy chủ lỡ trả tiền ở Tổng quan, Cảnh báo cho người thiếu money.view.
+  bool leakMoney = false;
+
   List<QaLock> locks = [];
+
+  /// Bảng alert, kể cả dòng đã đóng. Đọc Tổng quan hay Cảnh báo là đồng bộ lại.
+  final List<QaAlert> alerts = [];
 
   /// Theo thứ tự sort_order.
   List<QaBank> banks = [];
@@ -518,6 +560,8 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get roomLists => to('/api/housekeeping/rooms');
   Iterable<QaCall> get taskLists => to('/api/cleaning-tasks');
   Iterable<QaCall> get searches => to('/api/availability');
+  Iterable<QaCall> get dashboards => to('/api/dashboard');
+  Iterable<QaCall> get alertLists => to('/api/alerts');
   Iterable<QaCall> get suggests => to('/api/room-suggestions');
   Iterable<QaCall> get quotes => to('/api/quote-message');
   Iterable<QaCall> get photoCalls =>
@@ -754,6 +798,10 @@ class QaServer extends http.BaseClient {
         return _suggestions(user, call);
       case 'GET /api/quote-message':
         return _quoteMessage(user, call);
+      case 'GET /api/dashboard':
+        return _forFacility(user, call, (id) => _dashboard(user, id));
+      case 'GET /api/alerts':
+        return _forFacility(user, call, (id) => _alertList(user, id));
       case 'GET /api/service-items':
         return _Reply(200, {'items': serviceItems});
     }
@@ -933,21 +981,20 @@ class QaServer extends http.BaseClient {
   _Reply get _forbidden =>
       _error(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này.');
 
-  /// Tên khách đang ở, theo CURRENT_STAY.
+  /// HousekeepingService.CURRENT_STAY.
+  static bool _isCurrentStay(QaBooking b, DateTime now) =>
+      b.status == 'IN_STAY' &&
+          b.checkOut.isAfter(now.subtract(const Duration(hours: 12))) ||
+      b.status == 'NEW' &&
+          !b.unassigned &&
+          !b.checkIn.isAfter(now) &&
+          b.checkOut.isAfter(now);
+
+  /// Tên khách đang ở.
   String? _staying(int roomId) {
     final now = wallClock();
     return bookings
-        .where(
-          (b) =>
-              b.roomId == roomId &&
-              (b.status == 'IN_STAY' &&
-                      b.checkOut.isAfter(
-                        now.subtract(const Duration(hours: 12)),
-                      ) ||
-                  b.status == 'NEW' &&
-                      !b.checkIn.isAfter(now) &&
-                      b.checkOut.isAfter(now)),
-        )
+        .where((b) => b.roomId == roomId && _isCurrentStay(b, now))
         .firstOrNull
         ?.guestName;
   }
@@ -983,6 +1030,220 @@ class QaServer extends http.BaseClient {
             },
       ],
     });
+  }
+
+  // ------------------------------------------------- Tổng quan, Cảnh báo
+
+  /// Quyền kiểm trước tham số; facilityId là @Positive Long, trống là null.
+  _Reply _forFacility(
+    QaUser user,
+    QaCall call,
+    _Reply Function(int? facilityId) then,
+  ) {
+    if (!user.permissions.contains(permBooking)) return _forbidden;
+    final raw = call.query['facilityId'] ?? '';
+    final id = int.tryParse(raw);
+    if (raw.isNotEmpty && (id == null || id < 1)) return _badRequest;
+    return then(id);
+  }
+
+  bool _seesMoney(QaUser user) =>
+      leakMoney || user.permissions.contains(permMoney);
+
+  /// DashboardService.get.
+  _Reply _dashboard(QaUser user, int? facilityId) {
+    _refreshAlerts();
+    final now = wallClock();
+    final today = qaDay(now);
+    final dayEnd = qaDayStart(_nextDay(today));
+    final orders = [
+      for (final b in bookings)
+        if (facilityId == null || room(b.roomId).facilityId == facilityId) b,
+    ];
+    bool isActive(int id) =>
+        facilities.any((f) => f['id'] == id && f['active'] == true);
+    // HousekeepingService.WAITING_CLEAN: có việc hôm nay đang làm thì không kể
+    bool cleaning(QaRoom r) => _allTasks().any(
+      (t) =>
+          t.status == 'IN_PROGRESS' &&
+          t.roomId == r.id &&
+          !(t.order?.unassigned ?? false) &&
+          qaDay(t.at) == today,
+    );
+    return _Reply(200, {
+      'occupiedRooms': {
+        for (final b in orders)
+          if (_isCurrentStay(b, now)) b.roomId,
+      }.length,
+      'arrivalsToday': orders
+          .where((b) => b.status == 'NEW' && qaDay(b.checkIn) == today)
+          .length,
+      'departuresToday': orders
+          .where((b) => b._open && !b.unassigned && qaDay(b.checkOut) == today)
+          .length,
+      'dirtyRooms': rooms
+          .where(
+            (r) =>
+                isActive(r.facilityId) &&
+                (facilityId == null || r.facilityId == facilityId) &&
+                r.status == 'DIRTY' &&
+                !r.salesSuspended &&
+                !cleaning(r),
+          )
+          .length,
+      'openAlerts': _openAlerts(facilityId).length,
+      // NON_NULL: thiếu quyền thì bỏ hẳn trường
+      if (_seesMoney(user))
+        'outstandingTotal': orders
+            .where(
+              (b) => b._open && b.checkIn.isBefore(dayEnd) && b.balance > 0,
+            )
+            .fold(0, (sum, b) => sum + b.balance),
+    });
+  }
+
+  /// AlertService.SYNC: mở cảnh báo cho nguyên nhân mới, đóng cảnh báo hết
+  /// nguyên nhân. NO_SHOW không do câu này mở hay đóng.
+  void _refreshAlerts() {
+    final now = wallClock();
+    final causes = <(String, String), ({QaBooking order, int? roomId})>{};
+    void add(String kind, String key, QaBooking o, {bool inRoom = true}) =>
+        causes.putIfAbsent((
+          kind,
+          key,
+        ), () => (order: o, roomId: inRoom ? o.roomId : null));
+    for (final o in bookings.where((b) => b._open)) {
+      final key = 'order:${o.code}';
+      if (o.status == 'IN_STAY' && o.checkOut.isBefore(now)) {
+        add(
+          o.balance == 0 ? 'OVERDUE_NOT_CHECKED_OUT' : 'OVERDUE_WITH_BALANCE',
+          key,
+          o,
+        );
+      }
+      if (room(o.roomId).salesSuspended && !o.unassigned) {
+        add('ORDER_ON_SUSPENDED_ROOM', key, o);
+      }
+      for (final x in bookings) {
+        if (o.unassigned ||
+            x.unassigned ||
+            x == o ||
+            x.roomId != o.roomId ||
+            x._closed ||
+            !x.checkIn.isBefore(o.checkOut.add(buffer)) ||
+            !o.checkIn.isBefore(x.checkOut.add(buffer))) {
+          continue;
+        }
+        final [low, high] = [o.code, x.code]..sort();
+        add('OVERLAP', 'order:$low|order:$high', o);
+      }
+      if (o.unassigned &&
+          o.status == 'NEW' &&
+          o.checkIn.isBefore(now.add(const Duration(hours: 6)))) {
+        add('UNASSIGNED_SOON', key, o, inRoom: false);
+      }
+    }
+    final open = alerts.where((a) => !a.resolved).toList();
+    for (final a in open) {
+      if (a.kind != 'NO_SHOW' &&
+          a.message == null &&
+          !causes.containsKey((a.kind, a.subjectKey))) {
+        a.resolved = true;
+      }
+    }
+    final had = {for (final a in open) (a.kind, a.subjectKey)};
+    for (final MapEntry(key: (kind, key), value: cause) in causes.entries) {
+      if (had.contains((kind, key))) continue;
+      alerts.add(
+        QaAlert(
+          alerts.fold(5000, (max, a) => a.id > max ? a.id : max) + 1,
+          kind,
+          key,
+          facilityId: room(cause.order.roomId).facilityId,
+          orderCode: cause.order.code,
+          roomId: cause.roomId,
+          openedAt: now,
+        ),
+      );
+    }
+  }
+
+  List<QaAlert> _openAlerts(int? facilityId) =>
+      [
+        for (final a in alerts)
+          if (!a.resolved && (facilityId == null || a.facilityId == facilityId))
+            a,
+      ]..sort((a, b) {
+        final by = a.openedAt.compareTo(b.openedAt);
+        return by != 0 ? by : a.id.compareTo(b.id);
+      });
+
+  /// AlertService.list.
+  _Reply _alertList(QaUser user, int? facilityId) {
+    _refreshAlerts();
+    final open = _openAlerts(facilityId);
+    return _Reply(200, {
+      'items': [
+        for (final a in open.take(100))
+          // ALWAYS: trường rỗng vẫn có, bằng null
+          {
+            'id': a.id,
+            'kind': a.kind,
+            'subjectKey': a.subjectKey,
+            'facilityId': a.facilityId,
+            'orderCode': a.orderCode,
+            'roomId': a.roomId,
+            'message': a.message ?? _alertText(a, _seesMoney(user)),
+            'openedAt': a.openedAt.toUtc().toIso8601String(),
+          },
+      ],
+      'count': open.length,
+    });
+  }
+
+  /// AlertService.message.
+  String _alertText(QaAlert a, bool money) {
+    String vn(DateTime t) {
+      final v = t.toUtc().add(const Duration(hours: 7));
+      String two(int n) => '$n'.padLeft(2, '0');
+      return '${two(v.hour)}:${two(v.minute)} '
+          '${two(v.day)}/${two(v.month)}/${v.year}';
+    }
+
+    String dong(int v) => _dong(v).replaceFirst(' đ', ' đồng');
+    final o = bookings.where((b) => b.code == a.orderCode).firstOrNull;
+    final roomId = a.roomId;
+    final code = roomId == null ? null : room(roomId).code;
+    final guest = o == null ? '' : ' (${o.guestName})';
+    final order = 'Đơn ${a.orderCode} phòng $code$guest';
+    switch (a.kind) {
+      case 'OVERDUE_WITH_BALANCE':
+        final balance = o!.balance;
+        final rest = !money
+            ? 'chưa thu đủ tiền.'
+            : balance > 0
+            ? 'còn thiếu ${dong(balance)}.'
+            : 'đang thu thừa ${dong(-balance)}, cần đảo khoản thừa.';
+        return '$order quá giờ trả ${vn(o.checkOut)}, $rest';
+      case 'OVERDUE_NOT_CHECKED_OUT':
+        return '$order quá giờ trả ${vn(o!.checkOut)}, đã đủ tiền, chưa bấm trả '
+            'phòng.';
+      case 'ORDER_ON_SUSPENDED_ROOM':
+        return '$order (nhận ${vn(o!.checkIn)}) nằm trên phòng đang ngừng bán, '
+            'cần chuyển phòng.';
+      case 'OVERLAP':
+        final pair = a.subjectKey
+            .replaceAll('order:', 'đơn ')
+            .replaceAll('|', ' và ');
+        return 'Chồng giờ trên phòng $code: $pair.';
+      case 'NO_SHOW':
+        return '$order quá giờ nhận phòng.';
+      case 'UNASSIGNED_SOON':
+        return 'Đơn ${a.orderCode}$guest chưa xếp phòng, nhận lúc '
+            '${vn(o!.checkIn)}: đổi sang phòng trống.';
+      default:
+        throw StateError('Loại ${a.kind} cần có câu đặt sẵn.');
+    }
   }
 
   // ----------------------------------------------------------- Tìm phòng

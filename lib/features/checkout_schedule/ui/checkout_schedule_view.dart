@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/time/vietnam_time.dart';
+import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/facility_button.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
@@ -34,16 +35,15 @@ class CheckoutSchedulePanel extends StatefulWidget {
 }
 
 class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, AutoRefreshBinding {
   late CheckoutScheduleController _controller;
 
-  /// App đã bị che hẳn, trở lại thì phải tải ngay.
-  bool _wasHidden = false;
+  @override
+  CheckoutScheduleController get liveController => _controller;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _open();
   }
 
@@ -66,38 +66,11 @@ class _CheckoutSchedulePanelState extends State<CheckoutSchedulePanel>
       memory: widget.memory,
       now: widget.now,
     );
-    final state = WidgetsBinding.instance.lifecycleState;
-    _wasHidden = _isHidden(state);
-    if (!_wasHidden) _controller.loadNow();
-    _controller.setAutoRefresh(
-      state == null || state == AppLifecycleState.resumed,
-    );
-  }
-
-  static bool _isHidden(AppLifecycleState? state) => switch (state) {
-    AppLifecycleState.hidden ||
-    AppLifecycleState.paused ||
-    AppLifecycleState.detached => true,
-    AppLifecycleState.inactive || AppLifecycleState.resumed || null => false,
-  };
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_isHidden(state)) _wasHidden = true;
-    final resumed = state == AppLifecycleState.resumed;
-    _controller.setAutoRefresh(resumed);
-    if (!resumed) return;
-    if (_wasHidden) {
-      _wasHidden = false;
-      _controller.loadNow();
-    } else if (_controller.isDue) {
-      _controller.refresh();
-    }
+    startLive();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

@@ -24,7 +24,8 @@ class AccountScaffold extends StatefulWidget {
   final String title;
 
   /// Khác null thì thanh trên có nút quay lại, và Back của Android gọi hàm này
-  /// thay vì thoát app.
+  /// thay vì thoát app. Màn được đẩy đè lên màn khác thì không cần: quay lại
+  /// là đóng màn đó.
   final VoidCallback? onBack;
   final Widget? bottomBar;
   final Widget Function(BuildContext context, CurrentUser user) body;
@@ -56,15 +57,18 @@ class _AccountScaffoldState extends State<AccountScaffold> {
       final user = widget.session.user;
       final bottomBar = widget.bottomBar;
       final onBack = widget.onBack;
+      final pushed = onBack == null && ModalRoute.canPopOf(context) == true;
       final scaffold = Scaffold(
         appBar: AppBar(
-          leading: onBack == null
+          leading: onBack == null && !pushed
               ? null
               : IgnorePointer(
                   ignoring: _loggingOut,
                   child: ExcludeSemantics(
                     excluding: _loggingOut,
-                    child: BackButton(onPressed: onBack),
+                    child: BackButton(
+                      onPressed: () => leaveRoute(context, onBack),
+                    ),
                   ),
                 ),
           title: Text(widget.title),
@@ -110,16 +114,32 @@ class _AccountScaffoldState extends State<AccountScaffold> {
                 ),
               ),
       );
-      if (onBack == null) return scaffold;
+      if (onBack == null && !pushed) return scaffold;
       return PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (_, _) {
-          if (!_loggingOut) onBack();
+        canPop: pushed && !_loggingOut,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && !_loggingOut) onBack?.call();
         },
         child: scaffold,
       );
     },
   );
+}
+
+/// Rời màn chứa [context] bằng [onBack], không có thì đóng màn đó.
+///
+/// Chạm đúp chỉ lùi một màn: màn đang đóng không nhận chạm nữa, nên lần chạm
+/// thứ hai rơi vào nút cùng chỗ của màn dưới. Màn dưới chỉ nhận khi màn trên đã
+/// đóng xong.
+void leaveRoute(BuildContext context, [VoidCallback? onBack]) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isCurrent) return;
+  if (route.secondaryAnimation?.isDismissed == false) return;
+  if (onBack == null) {
+    Navigator.of(context).pop();
+  } else {
+    onBack();
+  }
 }
 
 class _LoggingOutOverlay extends StatelessWidget {

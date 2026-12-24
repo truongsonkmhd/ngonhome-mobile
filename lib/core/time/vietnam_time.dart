@@ -40,3 +40,7 @@ String formatVietnamTime(DateTime instant) {
 /// `dd/MM/yyyy`, dạng hiện trên màn.
 String formatDateDisplay(DateTime date) =>
     '${_two(date.day)}/${_two(date.month)}/${_four(date.year)}';
+
+/// `HH:mm dd/MM/yyyy` theo giờ Việt Nam.
+String formatVietnamDateTime(DateTime instant) =>
+    '${formatVietnamTime(instant)} ${formatDateDisplay(vietnamDateOf(instant))}';

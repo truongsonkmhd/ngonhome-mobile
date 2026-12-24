@@ -19,10 +19,11 @@
 | [F003](F003.md) | Tìm phòng trống theo ngày giờ, chỉ xem | Lễ tân, chủ | `pages/ops/dashboard/RoomSearchDialog.tsx`, `pages/sales/RoomSearchPage.tsx` | implemented | 613 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời S1 đến S4; `/flutter-migrate verify F003` khi có thiết bị |
 | [F004](F004.md) | Báo giá và gợi ý 2 căn từ kết quả tìm phòng, chỉ sao chép | Lễ tân, chủ | `pages/room-profile/QuoteDialog.tsx`, `SuggestionsPanel.tsx` | implemented | 677 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời B1 đến B4; `/flutter-migrate verify F004` khi có thiết bị |
 | [F005](F005.md) | Tổng quan, Cảnh báo, mục Thêm; chỉ xem | Lễ tân, chủ | `pages/ops/DashboardPage.tsx`, `AlertsPanel.tsx`, `notifications/NotificationsPage.tsx` | implemented | 762 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời T-Q1 đến T-Q5; `/flutter-migrate verify F005` khi có thiết bị |
+| [F006](F006.md) | Đặt phòng, chi tiết đơn, Đơn quá giờ; chỉ xem | Lễ tân, chủ | `pages/sales/OrdersPage.tsx`, `OrderDetailDialog.tsx`, `pages/stay/OverduePage.tsx` | implemented | 877 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời D-Q1 đến D-Q5; xem lại các chỗ máy chủ trả thừa ở F006; `/flutter-migrate verify F006` khi có thiết bị |
 
 ## Lộ trình đề xuất
 
-F004, F005 đã làm, xem Danh mục.
+F004 đến F006 đã làm, xem Danh mục.
 
 Đề xuất của PM ngày 24/12/2026, chủ chưa chốt. Thứ tự: việc chỉ xem trước, lệnh ghi không đụng tiền sau, ghi tiền sau cùng. Mỗi dòng còn phải lập hồ sơ riêng. "Backend thêm: không" nghĩa là API cần dùng đã có ở bản `c3e4ac6`.
 
@@ -30,7 +31,6 @@ F004, F005 đã làm, xem Danh mục.
 
 | ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
 |---|---|---|---|---|---|
-| F006 | Danh sách đơn, chi tiết đơn, đơn quá giờ | `pages/sales/OrdersPage.tsx`, `pages/stay/OverduePage.tsx` | `booking.view`; số điện thoại cần `guest.contact_view`, tiền cần `money.view` | Nhiều dữ liệu khách nhất tới lúc này. Là nền cho mọi lệnh ghi ở đợt 2, 3 | Không |
 | F007 | Lịch phòng một ngày, dạng danh sách theo phòng | `pages/sales/RoomMapPage.tsx` | `booking.view` | Tải nặng khi nhiều phòng; không bê lưới của web lên | Không |
 | F008 | Khách hàng, khách lưu trú | `pages/sales/CustomersPage.tsx`, `GuestsPage.tsx` | API `booking.view`; mục Khách hàng trên web cần `guest.contact_view` | Danh bạ khách trên máy cá nhân của nhân viên | Không |
 | F009 | Báo cáo cho chủ: tổng quan, doanh thu, công suất, công nợ | `pages/reports/*` | `report.view`, phần tiền thêm `money.view` | Bảng rộng, phải chọn vài số chính; không xuất file | Không |
@@ -77,6 +77,7 @@ F004, F005 đã làm, xem Danh mục.
 | K7 | Không lưu dữ liệu nghiệp vụ trên máy | Có tên khách, tiền; web cũng không lưu |
 | K8 | `go_router` bản 17, chưa lên 18 | Bản 18 chuyển sang gói `material_ui`, không nhận ra `MaterialApp` có sẵn của Flutter |
 | K9 | Màn sau đăng nhập nằm trong `ShellRoute`, trang không hiệu ứng | Phiên kết thúc là gỡ ngay mọi màn, menu có dữ liệu người trước. Thẻ theo quyền ở `lib/app/app_tabs.dart`; thêm màn thì thêm vào đó và `lib/app/router.dart` |
+| K10 | Màn chỉ đọc dùng `AutoRefreshController` và `AutoRefreshBinding` trong `lib/core` | Một chỗ duy nhất cho tải lại, bỏ kết quả muộn, lỗi, 403, vòng đời app |
 
 ## Giới hạn hiện tại
 

@@ -17,7 +17,9 @@ enum AppTab {
     Icons.event_available,
   ),
   roomSearch('Tìm phòng', Icons.search_outlined, Icons.search),
+  orders('Đặt phòng', Icons.receipt_long_outlined, Icons.receipt_long),
   overview('Tổng quan', Icons.dashboard_outlined, Icons.dashboard),
+  overdue('Đơn quá giờ', Icons.timer_off_outlined, Icons.timer_off),
   alerts('Cảnh báo', Icons.warning_amber_outlined, Icons.warning_amber),
 
   /// Danh sách các màn không đủ chỗ trên thanh dưới.
@@ -41,7 +43,9 @@ List<AppTab> screensFor(Set<String> permissions) => [
   if (permissions.contains('booking.view') &&
       !_isCleaningLead(permissions)) ...[
     AppTab.roomSearch,
+    AppTab.orders,
     AppTab.overview,
+    AppTab.overdue,
     AppTab.alerts,
   ],
 ];

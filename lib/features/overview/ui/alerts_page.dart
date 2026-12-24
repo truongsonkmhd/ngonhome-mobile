@@ -95,7 +95,6 @@ class _AlertCard extends StatelessWidget {
     final kind = alert.kind;
     final severe = kind?.severe ?? false;
     final color = severe ? AppColors.errorText : AppColors.warningText;
-    final opened = alert.openedAt;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: MergeSemantics(
@@ -129,8 +128,7 @@ class _AlertCard extends StatelessWidget {
                 ),
                 Text(alert.message),
                 Text(
-                  'Từ ${formatVietnamTime(opened)} '
-                  '${formatDateDisplay(vietnamDateOf(opened))}',
+                  'Từ ${formatVietnamDateTime(alert.openedAt)}',
                   style: text.bodyMedium?.copyWith(color: AppColors.textMuted),
                 ),
               ],

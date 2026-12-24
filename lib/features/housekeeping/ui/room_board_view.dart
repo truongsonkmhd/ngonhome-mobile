@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/api/api_error.dart';
+import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/facility_button.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
@@ -40,16 +41,15 @@ class RoomBoardPanel extends StatefulWidget {
 }
 
 class _RoomBoardPanelState extends State<RoomBoardPanel>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, AutoRefreshBinding {
   late RoomBoardController _controller;
 
-  /// App đã bị che hẳn, trở lại thì phải tải ngay.
-  bool _wasHidden = false;
+  @override
+  RoomBoardController get liveController => _controller;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _open();
   }
 
@@ -74,38 +74,11 @@ class _RoomBoardPanelState extends State<RoomBoardPanel>
       memory: widget.memory,
       now: widget.now,
     );
-    final state = WidgetsBinding.instance.lifecycleState;
-    _wasHidden = _isHidden(state);
-    if (!_wasHidden) _controller.loadNow();
-    _controller.setAutoRefresh(
-      state == null || state == AppLifecycleState.resumed,
-    );
-  }
-
-  static bool _isHidden(AppLifecycleState? state) => switch (state) {
-    AppLifecycleState.hidden ||
-    AppLifecycleState.paused ||
-    AppLifecycleState.detached => true,
-    AppLifecycleState.inactive || AppLifecycleState.resumed || null => false,
-  };
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_isHidden(state)) _wasHidden = true;
-    final resumed = state == AppLifecycleState.resumed;
-    _controller.setAutoRefresh(resumed);
-    if (!resumed) return;
-    if (_wasHidden) {
-      _wasHidden = false;
-      _controller.loadNow();
-    } else if (_controller.isDue) {
-      _controller.refresh();
-    }
+    startLive();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

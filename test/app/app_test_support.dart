@@ -19,6 +19,11 @@ const suggestionsPath = '/api/room-suggestions';
 const quotePath = '/api/quote-message';
 const dashboardPath = '/api/dashboard';
 const alertsPath = '/api/alerts';
+const ordersPath = '/api/orders';
+const overduePath = '/api/orders/overdue';
+
+/// Chi tiết đơn mẫu trong danh sách của người [id].
+String orderPath(int id) => '/api/orders/90000$id';
 
 /// Báo sạch, báo bẩn phòng 301. Máy chủ giả nhận lệnh nhưng không đổi phòng.
 const statusPath = '/api/rooms/301/housekeeping-status';
@@ -155,6 +160,33 @@ class TestApp {
           'count': 1,
         }),
       ),
+      ordersPath: _authed(
+        (id, _) => jsonResponse({
+          'items': [orderJson(id)],
+          'page': 0,
+          'size': 20,
+          'total': 1,
+        }),
+      ),
+      overduePath: _authed(
+        (id, _) => jsonResponse({
+          'paidAwaitingCheckout': <Object>[],
+          'withBalance': [orderJson(id)],
+          'notCheckedIn': <Object>[],
+        }),
+      ),
+      for (final id in [1, 2])
+        orderPath(id): _authed(
+          (_, _) => jsonResponse({
+            ...orderJson(id),
+            'customerId': 1,
+            'guestCount': 2,
+            if (permissions.contains('guest.contact_view'))
+              'customerPhone': '0900000000',
+            'payments': <Object>[],
+            'serviceLines': <Object>[],
+          }),
+        ),
       facilitiesPath: _authed(
         (_, _) => jsonResponse({
           'items': [
@@ -202,6 +234,17 @@ class TestApp {
     addTearDown(dependencies.dispose);
     addTearDown(server.session.dispose);
   }
+
+  static Map<String, Object?> orderJson(int id) => {
+    'code': 900000 + id,
+    'status': 'IN_STAY',
+    'facilityId': 1,
+    'roomCode': '70$id',
+    'guestName': guestOf(id),
+    'bookingSourceName': 'Nguồn Mẫu',
+    'checkInAt': '2026-12-22T07:00:00Z',
+    'checkOutAt': '2026-12-23T05:00:00Z',
+  };
 
   static String userName(int id) => 'nhanvien.$id';
   static String guestOf(int id) => 'Khách Mẫu của $id';
@@ -266,6 +309,8 @@ final roomsTitle = find.widgetWithText(AppBar, 'Dọn phòng');
 final searchTitle = find.widgetWithText(AppBar, 'Tìm phòng');
 final overviewTitle = find.widgetWithText(AppBar, 'Tổng quan');
 final alertsTitle = find.widgetWithText(AppBar, 'Cảnh báo');
+final ordersTitle = find.widgetWithText(AppBar, 'Đặt phòng');
+final overdueTitle = find.widgetWithText(AppBar, 'Đơn quá giờ');
 final moreTitle = find.widgetWithText(AppBar, 'Thêm');
 final tabBar = find.byType(NavigationBar);
 

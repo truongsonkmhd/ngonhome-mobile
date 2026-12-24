@@ -18,7 +18,9 @@ const _create = 'booking.create';
 const _rooms = AppTab.housekeeping;
 const _schedule = AppTab.checkoutSchedule;
 const _search = AppTab.roomSearch;
+const _orders = AppTab.orders;
 const _overview = AppTab.overview;
+const _overdue = AppTab.overdue;
 const _alerts = AppTab.alerts;
 const _more = AppTab.more;
 
@@ -50,14 +52,19 @@ void main() {
     (
       'C28: chỉ báo bẩn',
       {_dirty, _view, _create},
-      [_rooms, _search, _overview, _alerts],
+      [_rooms, _search, _orders, _more],
       _rooms,
     ),
-    ('G10: chỉ xem đơn', {_view}, [_search, _overview, _alerts], _search),
+    (
+      'G10: chỉ xem đơn',
+      {_view},
+      [_search, _orders, _overview, _more],
+      _search,
+    ),
     (
       'G10: xem đơn và lịch out',
       {_short, _view},
-      [_schedule, _search, _overview, _alerts],
+      [_schedule, _search, _orders, _more],
       _schedule,
     ),
     ('C29: chỉ xem lịch out', {_short, _full}, [_schedule], _schedule),
@@ -119,7 +126,7 @@ void main() {
 
   test('T11: màn không đủ chỗ nằm trong Thêm, không màn nào mất', () {
     const receptionist = {_short, _clean, _view, _create};
-    expect(overflowFor(receptionist), [_overview, _alerts]);
+    expect(overflowFor(receptionist), [_orders, _overview, _overdue, _alerts]);
     for (final permissions in [
       receptionist,
       {_view},
@@ -181,6 +188,7 @@ void main() {
             tabsFor({_short, _clean, _view, _create}),
             tabsFor({_short, _view}),
             tabsFor({_dirty, _view, _create}),
+            tabsFor({_view}),
           ])
             for (final tab in tabs) (tabs, tab),
         ]) {

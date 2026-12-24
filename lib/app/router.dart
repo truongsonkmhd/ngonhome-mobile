@@ -8,6 +8,8 @@ import '../features/checkout_schedule/ui/checkout_schedule_page.dart';
 import '../features/housekeeping/ui/housekeeping_page.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/more/more_page.dart';
+import '../features/orders/ui/orders_page.dart';
+import '../features/orders/ui/overdue_page.dart';
 import '../features/overview/ui/alerts_page.dart';
 import '../features/overview/ui/overview_page.dart';
 import '../features/room_search/ui/room_search_page.dart';
@@ -25,6 +27,8 @@ abstract final class AppRoutes {
   static const overview = '/tong-quan';
   static const alerts = '/canh-bao';
   static const more = '/them';
+  static const orders = '/dat-phong';
+  static const overdue = '/don-qua-gio';
 
   /// Màn mở từ ô số ở Tổng quan, để Back về lại Tổng quan.
   static String fromOverview(AppTab tab) =>
@@ -39,7 +43,9 @@ abstract final class AppRoutes {
     AppTab.housekeeping => housekeeping,
     AppTab.checkoutSchedule => checkoutSchedule,
     AppTab.roomSearch => roomSearch,
+    AppTab.orders => orders,
     AppTab.overview => overview,
+    AppTab.overdue => overdue,
     AppTab.alerts => alerts,
     AppTab.more => more,
   };
@@ -209,6 +215,24 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.roomSearch,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.roomSearchMemory,
+            bottomBar: bottomBar,
+          ),
+          AppTab.orders => OrdersPage(
+            key: key,
+            session: session,
+            repository: dependencies.orders,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.orderFilterMemory,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.overdue => OverduePage(
+            key: key,
+            session: session,
+            repository: dependencies.orders,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.overviewFacilityMemory,
+            onBack: onBack,
             bottomBar: bottomBar,
           ),
           AppTab.overview => OverviewPage(

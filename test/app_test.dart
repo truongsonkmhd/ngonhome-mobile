@@ -895,7 +895,17 @@ void main() {
     testWidgets('T9: thiếu quyền đọc danh sách phòng thì ô Phòng bẩn chỉ để '
         'xem', (tester) async {
       await _openAs(tester, {'housekeeping.mark_clean', 'booking.view'});
-      await _tapTab(tester, 'Tổng quan');
+      await openMore(tester, 'Tổng quan');
+      await tester.tap(find.text('Phòng bẩn'));
+      await tester.pumpAndSettle();
+      expect(overviewTitle, findsOneWidget);
+    });
+
+    testWidgets('T9: không có màn Dọn phòng thì ô Phòng bẩn cũng chỉ để xem', (
+      tester,
+    ) async {
+      await _openAs(tester, {'checkout_schedule.view_short', 'booking.view'});
+      await openMore(tester, 'Tổng quan');
       await tester.tap(find.text('Phòng bẩn'));
       await tester.pumpAndSettle();
       expect(overviewTitle, findsOneWidget);
@@ -940,6 +950,152 @@ void main() {
       expect(find.text('Cảnh báo mẫu của 1'), findsNothing);
       await tester.pumpAndSettle();
       expect(loginButton, findsOneWidget);
+    });
+  });
+
+  testWidgets('F005: đang đăng xuất thì nút quay lại và Back đều bị khoá', (
+    tester,
+  ) async {
+    final app = await _openAs(tester, _receptionist);
+    final exits = _recordExits(tester);
+    await _tapTab(tester, 'Thêm');
+    await tester.tap(find.widgetWithText(ListTile, 'Tổng quan'));
+    await tester.pumpAndSettle();
+
+    final gate = Completer<void>();
+    final logout = app.server.routes[FakeServer.logout]!;
+    app.server.routes[FakeServer.logout] = (r) async {
+      await gate.future;
+      return logout(r);
+    };
+    await _tapLogout(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(BackButton), warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(overviewTitle, findsOneWidget);
+    expect(moreTitle, findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(overviewTitle, findsOneWidget);
+    expect(exits, isEmpty);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(loginButton, findsOneWidget);
+  });
+
+  group('F006: đơn:', () {
+    Future<void> openMore(WidgetTester tester, String label) async {
+      await _tapTab(tester, 'Thêm');
+      await tester.tap(find.widgetWithText(ListTile, label));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openOrder(WidgetTester tester, {int id = 1}) async {
+      await tester.tap(find.text('Đơn 90000$id'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Đơn 90000$id'), findsOneWidget);
+    }
+
+    for (final (label, title) in [
+      ('Đặt phòng', ordersTitle),
+      ('Đơn quá giờ', overdueTitle),
+    ]) {
+      testWidgets('D20: $label: mở đơn, Back về đúng màn rồi về Thêm, chỉ '
+          'gửi GET', (tester) async {
+        final app = await _openAs(tester, _receptionist);
+        app.server.requests.clear();
+        await openMore(tester, label);
+        await openOrder(tester);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(title, findsOneWidget);
+        await openOrder(tester);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(title, findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(moreTitle, findsOneWidget);
+        expect(app.server.requests.map((r) => r.method).toSet(), {'GET'});
+      });
+    }
+
+    testWidgets('D21: hết phiên khi đang xem chi tiết thì gỡ ngay cả chi tiết '
+        'lẫn danh sách', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await openMore(tester, 'Đặt phòng');
+      await openOrder(tester);
+      app.sessionsAlive = false;
+      sendToBackground(tester);
+      bringToFront(tester);
+      await _pumpUntilSignedOut(tester, app);
+      expect(
+        find.textContaining(TestApp.guestOf(1), skipOffstage: false),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+
+    testWidgets('D21: đang đăng xuất ở chi tiết thì Back bị khoá', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      await openMore(tester, 'Đặt phòng');
+      await openOrder(tester);
+      final gate = Completer<void>();
+      app.server.routes[FakeServer.logout] = (_) async {
+        await gate.future;
+        return errorResponse(500, 'INTERNAL_ERROR');
+      };
+      await _tapLogout(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byType(BackButton), warnIfMissed: false);
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.widgetWithText(AppBar, 'Đơn 900001'), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+    });
+
+    testWidgets('D21: đăng xuất ở chi tiết; người sau không thấy đơn, bộ lọc, '
+        'từ khoá của người trước', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      await openMore(tester, 'Đặt phòng');
+      await tester.enterText(find.byType(TextField), 'Khách Mẫu');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.tap(find.text('Mới'));
+      await tester.pumpAndSettle();
+      await openOrder(tester);
+      await _tapLogout(tester);
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+      expect(app.dependencies.orderFilterMemory.read(1), isNull);
+
+      await app.logIn(tester, id: 2);
+      await openMore(tester, 'Đặt phòng');
+      expect(find.text(TestApp.guestOf(2)), findsOneWidget);
+      expect(find.textContaining(TestApp.guestOf(1)), findsNothing);
+      final query = app.server.to(ordersPath).last.url.queryParameters;
+      expect(query.keys, isNot(contains('q')));
+      expect(query.keys, isNot(contains('status')));
+    });
+
+    testWidgets('D19: quản lý nhóm dọn không vào được', (tester) async {
+      final app = await _openAs(tester, {
+        ..._cleaner,
+        'booking.view',
+        'housekeeping.view_all_tasks',
+      });
+      for (final location in ['/dat-phong', '/don-qua-gio']) {
+        await _sendLink(tester, location);
+        await tester.pumpAndSettle();
+        expect(roomsTitle, findsOneWidget, reason: location);
+      }
+      expect(app.server.to(ordersPath), isEmpty);
+      expect(app.server.to(overduePath), isEmpty);
     });
   });
 

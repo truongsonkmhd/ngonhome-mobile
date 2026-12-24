@@ -21,13 +21,13 @@ class OrderMutedText extends StatelessWidget {
 
 /// Trạng thái đơn, khác nhau ở cả chữ lẫn biểu tượng. Loại lạ hiện nguyên mã.
 class OrderStatusBadge extends StatelessWidget {
-  const OrderStatusBadge({super.key, required this.order});
+  const OrderStatusBadge({super.key, required this.statusCode});
 
-  final OrderSummary order;
+  final String statusCode;
 
   @override
   Widget build(BuildContext context) {
-    final status = order.status;
+    final status = OrderStatus.fromWire(statusCode);
     final (icon, color) = switch (status) {
       OrderStatus.isNew => (Icons.fiber_new_outlined, AppColors.infoText),
       OrderStatus.inStay => (Icons.bed_outlined, AppColors.okText),
@@ -46,7 +46,7 @@ class OrderStatusBadge extends StatelessWidget {
         Icon(icon, size: 18, color: color),
         Flexible(
           child: Text(
-            status?.label ?? order.statusCode,
+            status?.label ?? statusCode,
             style: Theme.of(context).textTheme.labelLarge
                 ?.copyWith(color: color),
           ),
@@ -108,7 +108,7 @@ class OrderCard extends StatelessWidget {
                       runSpacing: 4,
                       children: [
                         Text('Đơn ${order.code}', style: text.titleMedium),
-                        OrderStatusBadge(order: order),
+                        OrderStatusBadge(statusCode: order.statusCode),
                       ],
                     ),
                     if (order.guestName.isNotEmpty)

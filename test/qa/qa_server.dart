@@ -5,10 +5,11 @@
 // BookingQueryService, PricingService, và gợi ý, báo giá, ảnh phòng của
 // GuestMessageService, VietQr, RoomProfileService, và DashboardService,
 // AlertService, và OrderReader, OrderModels.forCaller, StayController,
-// BillFileService. Không dùng lại đồ giả của các test khác.
+// BillFileService, và BookingQueryService.calendar. Không dùng lại đồ giả của
+// các test khác.
 // Không dựng: phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
 // thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
-// Đơn chưa xếp phòng chỉ có ở Tổng quan và Cảnh báo.
+// Đơn chưa xếp phòng chỉ có ở Tổng quan, Cảnh báo và Lịch phòng.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -150,11 +151,22 @@ class QaBank {
 
 /// Một dòng room_lock.
 class QaLock {
-  QaLock(this.roomId, this.startsAt, this.endsAt, {this.deleted = false});
+  QaLock(
+    this.roomId,
+    this.startsAt,
+    this.endsAt, {
+    this.kind = 'OTHER',
+    this.note,
+    this.deleted = false,
+  });
 
   final int roomId;
   final DateTime startsAt;
   final DateTime endsAt;
+
+  /// MAINTENANCE, GUEST_HOLD hoặc OTHER.
+  final String kind;
+  final String? note;
   bool deleted;
 }
 
@@ -180,6 +192,9 @@ class QaBooking {
     this.actualIn,
     this.payments = const [],
     this.lines = const [],
+    this.bufferMinutes = 30,
+    this.imported = false,
+    this.pastCheckout = false,
   }) : systemPrice = systemPrice ?? roomCharge,
        checkIn = _seconds(checkIn),
        checkOut = _seconds(checkOut),
@@ -219,6 +234,18 @@ class QaBooking {
   /// phần chênh; không trống thì phải khớp [balance].
   final List<QaPayment> payments;
   final List<QaLine> lines;
+
+  /// buffer_minutes: giờ dọn sau khách, mỗi đơn một số.
+  final int bufferMinutes;
+
+  /// gohost_untouched: đơn nhập từ GoHost, chưa ai sửa giờ hay phòng.
+  final bool imported;
+
+  /// Cột past_checkout: lúc nhập đã quá ngày trả mà GoHost còn ghi đang ở.
+  final bool pastCheckout;
+
+  /// Hết khoảng occupancy, không tính lúc này.
+  DateTime get occupiedUntil => checkOut.add(Duration(minutes: bufferMinutes));
 
   /// View booking_order_balance.
   Map<String, int> get _money {
@@ -688,6 +715,7 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get searches => to('/api/availability');
   Iterable<QaCall> get dashboards => to('/api/dashboard');
   Iterable<QaCall> get alertLists => to('/api/alerts');
+  Iterable<QaCall> get calendars => to('/api/room-calendar');
   Iterable<QaCall> get orderLists => to('/api/orders');
   Iterable<QaCall> get overdues => to('/api/orders/overdue');
   Iterable<QaCall> get orderDetails =>
@@ -934,6 +962,8 @@ class QaServer extends http.BaseClient {
         return _forFacility(user, call, (id) => _dashboard(user, id));
       case 'GET /api/alerts':
         return _forFacility(user, call, (id) => _alertList(user, id));
+      case 'GET /api/room-calendar':
+        return _calendar(user, call);
       case 'GET /api/orders':
         return _orderList(user, call);
       case 'GET /api/orders/overdue':
@@ -1272,8 +1302,8 @@ class QaServer extends http.BaseClient {
             x == o ||
             x.roomId != o.roomId ||
             x._closed ||
-            !x.checkIn.isBefore(o.checkOut.add(buffer)) ||
-            !o.checkIn.isBefore(x.checkOut.add(buffer))) {
+            !x.checkIn.isBefore(o.occupiedUntil) ||
+            !o.checkIn.isBefore(x.occupiedUntil)) {
           continue;
         }
         final [low, high] = [o.code, x.code]..sort();
@@ -1780,7 +1810,7 @@ class QaServer extends http.BaseClient {
           (b) =>
               b.roomId == r.id &&
               !b._closed &&
-              overlaps(b.checkIn, b.checkOut.add(buffer)),
+              overlaps(b.checkIn, b.occupiedUntil),
         ) &&
         !locks.any(
           (l) =>
@@ -1807,6 +1837,152 @@ class QaServer extends http.BaseClient {
               price: money ? _priceOf(r, stay.guests) : null,
             ),
     ];
+  }
+
+  // -------------------------------------------------------- Lịch phòng
+
+  /// Cột overlapping của BookingQueryService.calendar.
+  bool _overlapping(QaBooking o) {
+    bool holdsRoom(QaBooking b) => !b._closed && !b.unassigned;
+    return holdsRoom(o) &&
+        bookings.any((x) {
+          if (x == o || x.roomId != o.roomId || !holdsRoom(x)) return false;
+          if (!x.checkIn.isBefore(o.occupiedUntil) ||
+              !o.checkIn.isBefore(x.occupiedUntil)) {
+            return false;
+          }
+          final bothStay =
+              x.checkIn.isBefore(o.checkOut) && o.checkIn.isBefore(x.checkOut);
+          final oldPair =
+              x.imported &&
+              o.imported &&
+              (x.status == 'COMPLETED' ||
+                  o.status == 'COMPLETED' ||
+                  x.pastCheckout ||
+                  o.pastCheckout);
+          return bothStay || !oldPair;
+        });
+  }
+
+  /// OrderController.calendar, BookingQueryService.calendar.
+  _Reply _calendar(QaUser user, QaCall call) {
+    if (!user.permissions.contains(permBooking)) return _forbidden;
+    final facility = call.query['facilityId'] ?? '';
+    final daysText = call.query['days'] ?? '';
+    final facilityId = int.tryParse(facility);
+    if ((facility.isNotEmpty && facilityId == null) ||
+        (daysText.isNotEmpty && int.tryParse(daysText) == null)) {
+      return _badRequest;
+    }
+    final day = (call.query['from'] ?? '').trim();
+    if (day.isEmpty) {
+      return _invalidParam('Chọn ngày bắt đầu (from, dạng 2027-03-05).');
+    }
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day) ||
+        qaDay(qaDayStart(day)) != day) {
+      return _invalidParam('Ngày bắt đầu không đúng dạng 2027-03-05.');
+    }
+    final days = int.tryParse(daysText) ?? 1;
+    if (days < 1 || days > 45) {
+      return _invalidParam('Số ngày xem từ 1 đến 45.');
+    }
+    final last = _nextDay(day, days);
+    final from = qaDayStart(day);
+    final to = qaDayStart(last);
+    // Khoảng nửa mở [đầu, cuối) có chồng khoảng xem không
+    bool inView(DateTime start, DateTime end) =>
+        start.isBefore(to) && from.isBefore(end);
+
+    final places =
+        [
+          for (final f in facilities)
+            if (f['active'] == true &&
+                (facilityId == null || f['id'] == facilityId))
+              f,
+        ]..sort((a, b) {
+          final by = (a['sortOrder']! as int).compareTo(b['sortOrder']! as int);
+          return by != 0 ? by : (a['id']! as int).compareTo(b['id']! as int);
+        });
+    final listed = [
+      for (final f in places)
+        for (final r in rooms)
+          if (r.facilityId == f['id'] && !rooms.any((b) => b.parentId == r.id))
+            r,
+    ];
+    // Đơn không xét cơ sở còn dùng hay phòng chứa giường, đúng như máy chủ
+    final shown =
+        [
+          for (final b in bookings)
+            if (b.status != 'CANCELLED' &&
+                inView(b.checkIn, b.occupiedUntil) &&
+                (facilityId == null || room(b.roomId).facilityId == facilityId))
+              b,
+        ]..sort((a, b) {
+          final by = a.roomId.compareTo(b.roomId);
+          return by != 0 ? by : a.checkIn.compareTo(b.checkIn);
+        });
+    final locked =
+        [
+          for (final (i, l) in locks.indexed)
+            if (!l.deleted &&
+                inView(l.startsAt, l.endsAt) &&
+                listed.any((r) => r.id == l.roomId))
+              (id: i + 1, lock: l),
+        ]..sort((a, b) {
+          final by = a.lock.roomId.compareTo(b.lock.roomId);
+          return by != 0 ? by : a.lock.startsAt.compareTo(b.lock.startsAt);
+        });
+    final money = _seesMoney(user);
+    return _Reply(200, {
+      'from': '${day}T00:00:00+07:00',
+      'to': '${last}T00:00:00+07:00',
+      'rooms': [
+        for (final r in listed)
+          {
+            'roomId': r.id,
+            'roomCode': r.code,
+            'facilityId': r.facilityId,
+            'housekeepingStatus': r.status,
+            'salesSuspended': r.salesSuspended,
+            'roomTypeName': 'Loại mẫu',
+          },
+      ],
+      'orders': [
+        for (final b in shown)
+          {
+            'code': b.code,
+            'roomId': b.roomId,
+            'facilityId': room(b.roomId).facilityId,
+            'status': b.status,
+            'guestName': b.guestName,
+            'checkInAt': qaInstant(b.checkIn),
+            'checkOutAt': qaInstant(b.checkOut),
+            // Thiếu quyền: balance vẫn có, bằng null; money thì bỏ hẳn
+            'balance': money ? b.balance : null,
+            'overlapping': _overlapping(b),
+            'bookingSourceId': 1,
+            'bookingSourceName': 'Nguồn mẫu',
+            'guestCount': 2,
+            'createdAt': qaInstant(_recorded),
+            if (money) 'money': b._money,
+            'pastCheckout': b.status == 'IN_STAY' && b.pastCheckout,
+            'unassigned': b.unassigned,
+          },
+      ],
+      'locks': [
+        for (final (:id, lock: l) in locked)
+          {
+            'id': id,
+            'roomId': l.roomId,
+            'startsAt': qaInstant(l.startsAt),
+            'endsAt': qaInstant(l.endsAt),
+            'kind': l.kind,
+            'note': l.note,
+            'createdBy': 'user:nguoi.mau',
+            'createdAt': qaInstant(_recorded),
+          },
+      ],
+    });
   }
 
   // ------------------------------------------------- Gợi ý, báo giá, ảnh

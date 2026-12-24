@@ -315,7 +315,8 @@ class _SearchBox extends StatelessWidget {
     onChanged: onChanged,
     onSubmitted: (_) => onSearch(),
     autocorrect: false,
-    enableSuggestions: false,
+    // Không tắt enableSuggestions: Android sẽ coi như ô mật khẩu, bàn phím có thể
+    // không ghép dấu Telex, VNI
     enableIMEPersonalizedLearning: false,
     // Danh sách rỗng vẫn để dịch vụ tự điền đọc ô này, chỉ null mới tắt
     autofillHints: null,

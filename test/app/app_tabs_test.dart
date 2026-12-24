@@ -22,6 +22,7 @@ const _orders = AppTab.orders;
 const _overview = AppTab.overview;
 const _overdue = AppTab.overdue;
 const _alerts = AppTab.alerts;
+const _calendar = AppTab.roomCalendar;
 const _more = AppTab.more;
 
 Future<List<AppTab>> _pumpBar(
@@ -84,7 +85,7 @@ void main() {
     (
       'C1: quản lý nhóm dọn xem đơn, không tạo đơn',
       {_short, _clean, _dirty, _view, _lead},
-      [_rooms, _schedule],
+      [_rooms, _schedule, _calendar],
       _rooms,
     ),
     (
@@ -106,7 +107,13 @@ void main() {
       _schedule,
     ),
     ('C31: không có quyền nào', <String>{}, <AppTab>[], _schedule),
-    ('C31: chỉ quyền khác', {_full, _view, _lead}, <AppTab>[], _schedule),
+    ('C31: chỉ quyền khác', {_full, _lead}, <AppTab>[], _schedule),
+    (
+      'F007: quản lý nhóm dọn chỉ xem lịch',
+      {_full, _view, _lead},
+      [_calendar],
+      _calendar,
+    ),
   ]) {
     test('$name: thẻ và màn mở đầu', () {
       expect(tabsFor(permissions), tabs);
@@ -126,7 +133,13 @@ void main() {
 
   test('T11: màn không đủ chỗ nằm trong Thêm, không màn nào mất', () {
     const receptionist = {_short, _clean, _view, _create};
-    expect(overflowFor(receptionist), [_orders, _overview, _overdue, _alerts]);
+    expect(overflowFor(receptionist), [
+      _orders,
+      _overview,
+      _calendar,
+      _overdue,
+      _alerts,
+    ]);
     for (final permissions in [
       receptionist,
       {_view},
@@ -189,6 +202,7 @@ void main() {
             tabsFor({_short, _view}),
             tabsFor({_dirty, _view, _create}),
             tabsFor({_view}),
+            tabsFor({_short, _clean, _view, _lead}),
           ])
             for (final tab in tabs) (tabs, tab),
         ]) {

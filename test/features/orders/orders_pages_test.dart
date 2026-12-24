@@ -129,7 +129,7 @@ void main() {
       repo.lists.clear();
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.autocorrect, isFalse);
-      expect(field.enableSuggestions, isFalse);
+      expect(field.enableSuggestions, isTrue);
       expect(field.enableIMEPersonalizedLearning, isFalse);
       expect(field.autofillHints, isNull);
       await tester.enterText(find.byType(TextField), '  Khách Mẫu ');

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../../app/theme.dart';
 import '../../../core/time/vietnam_time.dart';
 import '../../../core/ui/auto_refresh_binding.dart';
+import '../../../core/ui/date_stepper.dart';
 import '../../../core/ui/facility_button.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
@@ -181,56 +182,22 @@ class _FilterBar extends StatelessWidget {
 
   final CheckoutScheduleController controller;
 
-  Future<void> _pickDate(BuildContext context) async {
-    // Hộp chọn ngày làm việc với ngày không có múi giờ
-    DateTime plain(DateTime d) => DateTime(d.year, d.month, d.day);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: plain(controller.date),
-      currentDate: plain(controller.today),
-      firstDate: plain(CheckoutScheduleController.firstDate),
-      lastDate: plain(CheckoutScheduleController.lastDate),
-    );
-    if (picked == null || !context.mounted) return;
-    controller.setDate(DateTime.utc(picked.year, picked.month, picked.day));
-  }
-
   @override
   Widget build(BuildContext context) {
-    final day = formatDateDisplay(controller.date);
-    final date = controller.date == controller.today
-        ? 'Hôm nay, $day'
-        : controller.isOngoingNight
-        ? 'Đêm đang trực, $day'
-        : day;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Ngày trước',
-                onPressed: () => controller.stepDay(-1),
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _pickDate(context),
-                  child: Text(
-                    date,
-                    semanticsLabel: '$date. Chọn ngày',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Ngày sau',
-                onPressed: () => controller.stepDay(1),
-                icon: const Icon(Icons.chevron_right),
-              ),
-            ],
+          DateStepper(
+            date: controller.date,
+            today: controller.today,
+            firstDate: CheckoutScheduleController.firstDate,
+            lastDate: CheckoutScheduleController.lastDate,
+            label: controller.isOngoingNight
+                ? 'Đêm đang trực, ${formatDateDisplay(controller.date)}'
+                : null,
+            onChanged: controller.setDate,
           ),
           const SizedBox(height: 8),
           ChipGroup(

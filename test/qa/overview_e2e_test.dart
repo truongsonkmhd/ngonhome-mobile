@@ -957,7 +957,7 @@ void main() {
         'Quản lý nhóm dọn',
         _cleaningLead,
         roomsBar,
-        ['Dọn phòng', 'Lịch out'],
+        ['Dọn phòng', 'Lịch out', 'Lịch phòng'],
         false,
       ),
       (

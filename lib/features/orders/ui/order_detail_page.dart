@@ -191,7 +191,7 @@ class _DetailPanelState extends State<_DetailPanel>
     return [
       Align(
         alignment: Alignment.centerLeft,
-        child: OrderStatusBadge(order: order),
+        child: OrderStatusBadge(statusCode: order.statusCode),
       ),
       const SizedBox(height: 4),
       OrderMutedText('Cập nhật lúc ${formatVietnamTime(loadedAt)}'),

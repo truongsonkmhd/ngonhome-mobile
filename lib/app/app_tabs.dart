@@ -19,6 +19,11 @@ enum AppTab {
   roomSearch('Tìm phòng', Icons.search_outlined, Icons.search),
   orders('Đặt phòng', Icons.receipt_long_outlined, Icons.receipt_long),
   overview('Tổng quan', Icons.dashboard_outlined, Icons.dashboard),
+  roomCalendar(
+    'Lịch phòng',
+    Icons.calendar_view_day_outlined,
+    Icons.calendar_view_day,
+  ),
   overdue('Đơn quá giờ', Icons.timer_off_outlined, Icons.timer_off),
   alerts('Cảnh báo', Icons.warning_amber_outlined, Icons.warning_amber),
 
@@ -39,15 +44,19 @@ List<AppTab> screensFor(Set<String> permissions) => [
     AppTab.housekeeping,
   if (permissions.contains('checkout_schedule.view_short'))
     AppTab.checkoutSchedule,
-  // Tạm ẩn với quản lý nhóm dọn, chờ chủ chốt: F003.md, F005.md
-  if (permissions.contains('booking.view') &&
-      !_isCleaningLead(permissions)) ...[
-    AppTab.roomSearch,
-    AppTab.orders,
-    AppTab.overview,
-    AppTab.overdue,
-    AppTab.alerts,
-  ],
+  if (permissions.contains('booking.view'))
+    // Quản lý nhóm dọn được xem lịch, các màn khác tạm ẩn chờ chủ chốt:
+    // F003.md, F005.md
+    if (_isCleaningLead(permissions))
+      AppTab.roomCalendar
+    else ...[
+      AppTab.roomSearch,
+      AppTab.orders,
+      AppTab.overview,
+      AppTab.roomCalendar,
+      AppTab.overdue,
+      AppTab.alerts,
+    ],
 ];
 
 /// Màn 360 dp chữ to chỉ đủ chỗ cho bốn thẻ.

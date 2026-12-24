@@ -20,6 +20,7 @@ const quotePath = '/api/quote-message';
 const dashboardPath = '/api/dashboard';
 const alertsPath = '/api/alerts';
 const ordersPath = '/api/orders';
+const roomCalendarPath = '/api/room-calendar';
 const overduePath = '/api/orders/overdue';
 
 /// Chi tiết đơn mẫu trong danh sách của người [id].
@@ -168,6 +169,31 @@ class TestApp {
           'total': 1,
         }),
       ),
+      roomCalendarPath: _authed(
+        (id, r) => jsonResponse({
+          // Ngày nào cũng có một đơn cả ngày ở phòng 70x
+          'from': '${r.url.queryParameters['from']}T00:00:00+07:00',
+          'to': '${r.url.queryParameters['from']}T23:59:59+07:00',
+          'rooms': [
+            {
+              'roomId': 700 + id,
+              'roomCode': '70$id',
+              'facilityId': 1,
+              'housekeepingStatus': 'CLEAN',
+              'salesSuspended': false,
+            },
+          ],
+          'orders': [
+            {
+              ...orderJson(id),
+              'roomId': 700 + id,
+              'checkInAt': '2020-01-01T00:00:00Z',
+              'checkOutAt': '2100-01-01T00:00:00Z',
+            },
+          ],
+          'locks': <Object>[],
+        }),
+      ),
       overduePath: _authed(
         (id, _) => jsonResponse({
           'paidAwaitingCheckout': <Object>[],
@@ -311,6 +337,7 @@ final overviewTitle = find.widgetWithText(AppBar, 'Tổng quan');
 final alertsTitle = find.widgetWithText(AppBar, 'Cảnh báo');
 final ordersTitle = find.widgetWithText(AppBar, 'Đặt phòng');
 final overdueTitle = find.widgetWithText(AppBar, 'Đơn quá giờ');
+final calendarTitle = find.widgetWithText(AppBar, 'Lịch phòng');
 final moreTitle = find.widgetWithText(AppBar, 'Thêm');
 final tabBar = find.byType(NavigationBar);
 

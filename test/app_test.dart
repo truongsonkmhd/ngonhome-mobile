@@ -1099,6 +1099,105 @@ void main() {
     });
   });
 
+  testWidgets('B1: chạm đúp nút quay lại ở màn thẻ chỉ lùi một màn', (
+    tester,
+  ) async {
+    await _openAs(tester, _receptionist);
+    await _sendLink(tester, '/canh-bao?tu=tong-quan');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(overviewTitle, findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(overviewTitle, findsOneWidget);
+    // Chạm lại sau đó vẫn lùi được
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(moreTitle, findsOneWidget);
+  });
+
+  group('F007: lịch phòng:', () {
+    Future<void> openCalendar(WidgetTester tester) async {
+      await _tapTab(tester, 'Thêm');
+      await tester.tap(find.widgetWithText(ListTile, 'Lịch phòng'));
+      await tester.pumpAndSettle();
+      expect(calendarTitle, findsOneWidget);
+    }
+
+    final order = find.text('${TestApp.guestOf(1)}, đơn 900001');
+
+    testWidgets('L15: bấm đơn mở chi tiết, Back về lịch rồi về Thêm; chỉ gửi '
+        'GET', (tester) async {
+      final app = await _openAs(tester, _receptionist);
+      app.server.requests.clear();
+      await openCalendar(tester);
+      await tester.ensureVisible(order);
+      await tester.pumpAndSettle();
+      await tester.tap(order);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Đơn 900001'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(calendarTitle, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(moreTitle, findsOneWidget);
+      expect(app.server.requests.map((r) => r.method).toSet(), {'GET'});
+    });
+
+    testWidgets('L14: quản lý nhóm dọn xem được lịch, không mở được đơn', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, {
+        ..._cleaner,
+        'booking.view',
+        'housekeeping.view_all_tasks',
+      });
+      await _tapTab(tester, 'Lịch phòng');
+      await tester.ensureVisible(order);
+      await tester.pumpAndSettle();
+      await tester.tap(order);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Đơn 900001'), findsNothing);
+      expect(order, findsOneWidget);
+      expect(app.server.to(orderPath(1)), isEmpty);
+    });
+
+    testWidgets('L14: thiếu booking.view thì liên kết bị đưa về', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _cleaner);
+      await _sendLink(tester, '/lich-phong');
+      await tester.pumpAndSettle();
+      expect(roomsTitle, findsOneWidget);
+      expect(app.server.to(roomCalendarPath), isEmpty);
+    });
+
+    testWidgets('L16: hết phiên thì gỡ ngay; đăng xuất thì quên bộ lọc', (
+      tester,
+    ) async {
+      final app = await _openAs(tester, _receptionist);
+      await openCalendar(tester);
+      await tester.tap(find.byTooltip('Ngày sau'));
+      await tester.pumpAndSettle();
+      expect(app.dependencies.roomCalendarMemory.read(1), isNotNull);
+      app.sessionsAlive = false;
+      await tester.pump(const Duration(seconds: 30));
+      await _pumpUntilSignedOut(tester, app);
+      expect(
+        find.textContaining(TestApp.guestOf(1), skipOffstage: false),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      await app.logIn(tester);
+      await _tapLogout(tester);
+      await tester.pumpAndSettle();
+      expect(app.dependencies.roomCalendarMemory.read(1), isNull);
+    });
+  });
+
   group('C33: Dọn phòng', () {
     testWidgets('người sau không thấy phòng, câu báo, bộ lọc của người trước', (
       tester,

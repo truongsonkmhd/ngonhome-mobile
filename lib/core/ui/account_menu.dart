@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
@@ -42,6 +43,40 @@ class AccountScaffold extends StatefulWidget {
 class _AccountScaffoldState extends State<AccountScaffold> {
   bool _loggingOut = false;
 
+  /// Vừa tới đây bằng nút quay lại của màn khác.
+  static bool _arrivedByBack = false;
+  Timer? _backGuard;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_arrivedByBack) return;
+    _arrivedByBack = false;
+    _backGuard = Timer(kDoubleTapTimeout, () {});
+  }
+
+  @override
+  void dispose() {
+    _backGuard?.cancel();
+    super.dispose();
+  }
+
+  /// Màn thẻ đổi ngay, không hiệu ứng, nên lần chạm thứ hai của một cú chạm đúp
+  /// rơi vào nút quay lại của màn vừa hiện.
+  void _tapBack() {
+    if (_backGuard?.isActive ?? false) return;
+    final onBack = widget.onBack;
+    leaveRoute(
+      context,
+      onBack == null
+          ? null
+          : () {
+              _arrivedByBack = true;
+              onBack();
+            },
+    );
+  }
+
   Future<void> _logout() async {
     if (_loggingOut) return;
     setState(() => _loggingOut = true);
@@ -66,9 +101,7 @@ class _AccountScaffoldState extends State<AccountScaffold> {
                   ignoring: _loggingOut,
                   child: ExcludeSemantics(
                     excluding: _loggingOut,
-                    child: BackButton(
-                      onPressed: () => leaveRoute(context, onBack),
-                    ),
+                    child: BackButton(onPressed: _tapBack),
                   ),
                 ),
           title: Text(widget.title),

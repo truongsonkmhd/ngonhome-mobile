@@ -869,7 +869,7 @@ void main() {
       expect(server.orderLists.last.query['q'], '0900 000 203');
       expect(_codes(tester), [203]);
       final field = tester.widget<EditableText>(find.byType(EditableText));
-      expect(field.enableSuggestions, isFalse);
+      expect(field.enableSuggestions, isTrue);
       expect(field.autocorrect, isFalse);
       expect(field.enableIMEPersonalizedLearning, isFalse);
       await tester.enterText(_box, '');

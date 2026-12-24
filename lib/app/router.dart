@@ -8,10 +8,12 @@ import '../features/checkout_schedule/ui/checkout_schedule_page.dart';
 import '../features/housekeeping/ui/housekeeping_page.dart';
 import '../features/housekeeping/ui/room_board_filter.dart';
 import '../features/more/more_page.dart';
+import '../features/orders/ui/order_detail_page.dart';
 import '../features/orders/ui/orders_page.dart';
 import '../features/orders/ui/overdue_page.dart';
 import '../features/overview/ui/alerts_page.dart';
 import '../features/overview/ui/overview_page.dart';
+import '../features/room_calendar/ui/room_calendar_page.dart';
 import '../features/room_search/ui/room_search_page.dart';
 import 'app_tabs.dart';
 import 'dependencies.dart';
@@ -29,6 +31,7 @@ abstract final class AppRoutes {
   static const more = '/them';
   static const orders = '/dat-phong';
   static const overdue = '/don-qua-gio';
+  static const roomCalendar = '/lich-phong';
 
   /// Màn mở từ ô số ở Tổng quan, để Back về lại Tổng quan.
   static String fromOverview(AppTab tab) =>
@@ -46,6 +49,7 @@ abstract final class AppRoutes {
     AppTab.orders => orders,
     AppTab.overview => overview,
     AppTab.overdue => overdue,
+    AppTab.roomCalendar => roomCalendar,
     AppTab.alerts => alerts,
     AppTab.more => more,
   };
@@ -223,6 +227,26 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.orders,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.orderFilterMemory,
+            onBack: onBack,
+            bottomBar: bottomBar,
+          ),
+          AppTab.roomCalendar => RoomCalendarPage(
+            key: key,
+            session: session,
+            repository: dependencies.roomCalendar,
+            schedules: dependencies.checkoutSchedules,
+            memory: dependencies.roomCalendarMemory,
+            // Ai không có màn Đặt phòng thì lịch chỉ để xem
+            onOpenOrder: screensFor(permissions).contains(AppTab.orders)
+                ? (context, code) => openOrderDetail(
+                    context,
+                    session: session,
+                    repository: dependencies.orders,
+                    schedules: dependencies.checkoutSchedules,
+                    code: code,
+                    now: DateTime.now,
+                  )
+                : null,
             onBack: onBack,
             bottomBar: bottomBar,
           ),

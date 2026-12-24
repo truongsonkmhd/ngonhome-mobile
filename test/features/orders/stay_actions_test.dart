@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngonhome_mobile/core/api/api_error.dart';
+import 'package:ngonhome_mobile/core/ui/auto_refresh_binding.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_board_filter.dart';
 import 'package:ngonhome_mobile/features/orders/data/order.dart';
 import 'package:ngonhome_mobile/features/orders/data/order_repository.dart';
@@ -412,6 +413,44 @@ void main() {
       expect(find.text('Đang lưu trú'), findsOneWidget);
       expect(repo.stays, hasLength(1));
     });
+  });
+
+  group('Rời màn khi lệnh chưa về:', () {
+    for (final (status, label) in [
+      ('NEW', 'Nhận phòng'),
+      ('IN_STAY', 'Trả phòng'),
+    ]) {
+      testWidgets('$label: các màn khác vẫn được báo tải lại, không lỗi', (
+        tester,
+      ) async {
+        final gate = Completer<void>();
+        repo.onStay = (_) => gate.future;
+        order['status'] = status;
+        await open(tester);
+        await tap(tester, label);
+        await tester.tap(find.descendant(of: _dialog, matching: button(label)));
+        await tester.pump();
+        var written = 0;
+        void count() => written++;
+        orderWrites.addListener(count);
+        addTearDown(() => orderWrites.removeListener(count));
+        await tester.pumpWidget(const SizedBox());
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(written, 1);
+        expect(repo.stays, hasLength(1));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  testWidgets('danh sách cơ sở tải hỏng: hộp vẫn nêu cơ sở theo số', (
+    tester,
+  ) async {
+    schedules.onFacilities = () => throw const ApiException.network();
+    await open(tester);
+    await tap(tester, 'Nhận phòng');
+    expect(_inDialog('Cơ sở 1'), findsOneWidget);
   });
 
   group('Hoàn tác:', () {

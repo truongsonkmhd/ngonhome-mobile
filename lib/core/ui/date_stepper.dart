@@ -33,6 +33,7 @@ class DateStepper extends StatelessWidget {
     DateTime plain(DateTime d) => DateTime(d.year, d.month, d.day);
     final picked = await showDatePicker(
       context: context,
+      useRootNavigator: false,
       initialDate: plain(date),
       currentDate: plain(today),
       firstDate: plain(firstDate),

@@ -25,11 +25,12 @@
 | [F009](F009.md) | Báo cáo: tổng quan, doanh thu, công suất, công nợ; chỉ xem | Chủ, thu ngân | `pages/reports/*` | implemented | 1127 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời R-Q1 đến R-Q5; so số thật với web cùng kỳ; `/flutter-migrate verify F009` khi có thiết bị |
 | [F010](F010.md) | Thông báo trong app: danh sách, đánh dấu đã đọc | Mọi người có loại thông báo để xem | `pages/ops/notifications/*` | implemented | 1253 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android; chưa chạy trên thiết bị | Chủ trả lời TB-Q1 đến TB-Q5; máy chủ bỏ câu còn nợ với người thiếu `money.view`; `/flutter-migrate verify F010` khi có thiết bị |
 | [F012](F012.md) | Nhận phòng, trả phòng, hoàn tác trả phòng | Lễ tân, thu ngân, chủ | `pages/stay/StayActions.tsx` | implemented | 1519 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android, chưa thử backend thật, chưa chạy trên thiết bị | Chủ trả lời N-Q1 đến N-Q5, N-Q7, N-Q8; máy chủ bỏ số tiền trong câu từ chối với người thiếu `money.view`; `/flutter-migrate verify F012` khi có thiết bị và backend |
-| [F013](F013.md) | Khoá phòng, mở khoá phòng | Lễ tân, thu ngân, chủ | `pages/sales/RoomLockDialog.tsx`, `CalendarPage.tsx` | planned | Chỉ có hồ sơ | Chủ trả lời P-Q1 đến P-Q6, hoặc làm theo mặc định đề xuất |
+| [F013](F013.md) | Khoá phòng, mở khoá phòng | Lễ tân, thu ngân, chủ | `pages/sales/RoomLockDialog.tsx`, `CalendarPage.tsx` | implemented | 1622 test tự động đạt (cả app) với máy chủ giả; build được bản debug và release Android, chưa thử backend thật, chưa chạy trên thiết bị | Chủ trả lời P-Q1 đến P-Q6, đang làm tạm theo mặc định; `/flutter-migrate verify F013` khi có thiết bị và backend |
+| [F014](F014.md) | Tạo, sửa, huỷ đơn | Lễ tân, thu ngân, chủ | `pages/sales/OrderFormDialog.tsx`, `OrderDetailDialog.tsx` | planned | Chỉ có hồ sơ | Chủ trả lời D-Q1 đến D-Q7, hoặc làm theo mặc định đề xuất |
 
 ## Lộ trình đề xuất
 
-F004 đến F010 và F012 đã làm, xem Danh mục.
+F004 đến F010, F012 và F013 đã làm, xem Danh mục.
 
 Đề xuất của PM ngày 24/12/2026, chủ chưa chốt. Thứ tự: việc chỉ xem trước, lệnh ghi không đụng tiền sau, ghi tiền sau cùng. Mỗi dòng còn phải lập hồ sơ riêng. "Backend thêm: không" nghĩa là API cần dùng đã có ở bản `c3e4ac6`.
 
@@ -41,13 +42,13 @@ F004 đến F010 và F012 đã làm, xem Danh mục.
 |---|---|---|---|---|---|
 | F011 | Đẩy thông báo ra màn khoá | Chưa có trên web cho app; web dùng Web Push | Như F010 | Chữ trên màn khoá lộ tên khách, tiền; máy đổi người dùng vẫn nhận của người cũ | **Có**: kênh FCM/APNs, đăng ký và huỷ thiết bị theo phiên, huỷ khi đăng xuất. App cần thêm thư viện, chủ cần tài khoản Firebase và Apple |
 | [F012](F012.md) | Nhận phòng, trả phòng, hoàn tác | `pages/stay/StayActions.tsx` | `stay.check_in`, `stay.check_out`, `stay.undo_check_out` | Trả phòng đổi trạng thái phòng và việc dọn; đơn còn tiền thì máy chủ chặn. Chống gửi hai lần như F002 | Không bắt buộc; đã làm, ba chỗ nên sửa ghi ở hồ sơ |
-| [F013](F013.md) | Khoá, mở khoá phòng | `pages/sales/RoomLockDialog.tsx`, `CalendarPage.tsx` | `booking.create` | Khoá nhầm là mất bán phòng | Không |
+| [F013](F013.md) | Khoá, mở khoá phòng | `pages/sales/RoomLockDialog.tsx`, `CalendarPage.tsx` | `booking.create` | Khoá nhầm là mất bán phòng | Không bắt buộc; đã làm, hai chỗ nên sửa ghi ở hồ sơ |
 
 **Đợt 3: đặt phòng và tiền, làm sau cùng**
 
 | ID | Luồng | Nguồn web | Quyền máy chủ | Rủi ro | Backend thêm |
 |---|---|---|---|---|---|
-| F014 | Tạo đơn, sửa đơn, gia hạn, huỷ | `pages/sales/OrderFormDialog.tsx`, `OrdersPage.tsx` | `booking.create`, `booking.update`, `booking.cancel` | Trùng đơn, chốt sai giá; mất mạng giữa chừng phải gửi lại cùng khoá | Cần kiểm khi lập hồ sơ |
+| [F014](F014.md) | Tạo đơn, sửa đơn, gia hạn, huỷ | `pages/sales/OrderFormDialog.tsx`, `OrdersPage.tsx` | `booking.create`, `booking.update`, `booking.cancel` | Trùng đơn, chốt sai giá; mất mạng giữa chừng phải gửi lại cùng khoá | Không bắt buộc, xem hồ sơ |
 | F015 | Dịch vụ phát sinh, thu tiền, ảnh bill | `StayController` (`service-lines`), `PaymentController` | `booking_service.manage`, `payment.create` | Cao nhất: thu trùng, bill dùng lại, ảnh bill nằm lại trên máy. Cần quyền camera hoặc thư viện ảnh | Cần kiểm khi lập hồ sơ |
 
 **Không nên lên app**

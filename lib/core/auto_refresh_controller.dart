@@ -28,6 +28,9 @@ abstract class AutoRefreshController<Q, T extends Object>
 
   int _sequence = 0;
 
+  /// Số lần tải thành công.
+  int _loads = 0;
+
   /// Khác null khi lần tải sau cùng chưa xong.
   Completer<void>? _pending;
   Timer? _timer;
@@ -140,6 +143,19 @@ abstract class AutoRefreshController<Q, T extends Object>
   /// Mở màn hoặc app trở lại: tải ngay, bỏ lần tải còn treo từ trước.
   void loadNow() => load();
 
+  /// Bỏ lần đang chạy, tải mới và chờ xong. False khi không lấy được bản mới.
+  Future<bool> loadFresh() async {
+    final before = _loads;
+    await load();
+    while (loading && !_disposed) {
+      await refresh();
+    }
+    return !_disposed &&
+        _loads != before &&
+        _error == null &&
+        _refreshError == null;
+  }
+
   /// "Thử lại" ở trạng thái lỗi: hiện lại khung chờ.
   void retry() {
     _error = null;
@@ -208,6 +224,7 @@ abstract class AutoRefreshController<Q, T extends Object>
     if (result != null) {
       setData(query, result);
       _loadedAt = _now();
+      _loads++;
       _error = null;
       _refreshError = null;
     } else if (failure is ApiException && failure.code == 'SESSION_CHANGED') {

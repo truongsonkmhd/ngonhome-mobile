@@ -225,12 +225,17 @@ Future<QaApp> _openAt(
   return app;
 }
 
-/// Mọi chữ trong thẻ của phòng, từ trên xuống, trừ số giờ dưới thanh 24 giờ.
+/// Mọi chữ trong thẻ của phòng, từ trên xuống, trừ số giờ dưới thanh 24 giờ
+/// và hai nút khoá, mở khoá (F013 kiểm riêng).
 List<String> _texts(WidgetTester tester, Finder card) => [
   for (final t in tester.widgetList<Text>(
     find.descendant(of: card, matching: find.byType(Text)),
   ))
-    if (!const {'0', '6', '12', '18', '24'}.contains(t.data)) t.data!,
+    if (!const {
+      ...{'0', '6', '12', '18', '24'},
+      ...{'Khoá phòng', 'Mở khoá'},
+    }.contains(t.data))
+      t.data!,
 ];
 
 List<String> _room(WidgetTester tester, int id) {

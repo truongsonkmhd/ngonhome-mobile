@@ -87,6 +87,18 @@ class CalendarOrder {
   OrderStatus? get status => OrderStatus.fromWire(statusCode);
 }
 
+/// Loại khoá tạo được.
+enum RoomLockKind {
+  maintenance('MAINTENANCE', 'Sửa phòng'),
+  guestHold('GUEST_HOLD', 'Khách đặt'),
+  other('OTHER', 'Khác');
+
+  const RoomLockKind(this.wire, this.label);
+
+  final String wire;
+  final String label;
+}
+
 /// Khoảng khoá phòng, không tính lúc [endsAt].
 class RoomLock {
   const RoomLock({
@@ -96,6 +108,7 @@ class RoomLock {
     required this.endsAt,
     required this.kind,
     this.note,
+    this.createdBy,
   });
 
   factory RoomLock.fromJson(JsonObject o) => RoomLock(
@@ -105,6 +118,7 @@ class RoomLock {
     endsAt: o.requiredInstant('endsAt'),
     kind: o.required<String>('kind'),
     note: o.optional<String>('note'),
+    createdBy: o.optional<String>('createdBy'),
   );
 
   final int id;
@@ -114,12 +128,15 @@ class RoomLock {
   final String kind;
   final String? note;
 
-  String get kindLabel => switch (kind) {
-    'MAINTENANCE' => 'Sửa phòng',
-    'GUEST_HOLD' => 'Khách đặt',
-    'OTHER' => 'Khác',
-    _ => kind,
-  };
+  /// Như máy chủ ghi, ví dụ `user:<tên đăng nhập>`.
+  final String? createdBy;
+
+  String get kindLabel {
+    for (final k in RoomLockKind.values) {
+      if (k.wire == kind) return k.label;
+    }
+    return kind;
+  }
 }
 
 /// Lịch một ngày, từ [from] tới trước [to].

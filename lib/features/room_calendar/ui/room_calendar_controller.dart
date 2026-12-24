@@ -82,6 +82,9 @@ class RoomCalendarController
   RoomCalendarFilter _filter;
   RoomCalendar? _calendar;
 
+  /// Lịch đang hiện, null khi chưa có.
+  RoomCalendar? get calendar => _calendar;
+
   @override
   bool get allowed => _user.permissions.contains('booking.view');
 

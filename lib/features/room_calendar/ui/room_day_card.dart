@@ -20,6 +20,9 @@ class RoomDayCard extends StatelessWidget {
     required this.from,
     required this.to,
     required this.onOpen,
+    this.onLock,
+    this.onUnlock,
+    this.busy = false,
   });
 
   final RoomDay day;
@@ -27,12 +30,23 @@ class RoomDayCard extends StatelessWidget {
   final DateTime to;
   final OpenOrder onOpen;
 
+  /// Null khi không khoá được phòng này.
+  final VoidCallback? onLock;
+
+  /// Trả null khi không mở được khoá đó.
+  final VoidCallback? Function(RoomLock lock)? onUnlock;
+
+  /// Đang tải lại để mở hộp: nút còn đó nhưng chưa bấm được.
+  final bool busy;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final room = day.room;
     final issue = day.issue;
     final typeName = room.typeName;
+    final onLock = this.onLock;
+    final onUnlock = this.onUnlock;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Card(
@@ -98,9 +112,20 @@ class RoomDayCard extends StatelessWidget {
                         '${_slotText(slot, to)}: đơn ${order.code} chưa trả '
                         'phòng',
                   ),
-                  LockSlot(:final lock) => _LockRow(
-                    lock: lock,
-                    title: _slotText(slot, to),
+                  LockSlot(:final lock) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _LockRow(lock: lock, title: _slotText(slot, to)),
+                      if (onUnlock?.call(lock) case final open?)
+                        _CardButton(
+                          icon: Icons.lock_open,
+                          label: 'Mở khoá',
+                          semanticsLabel:
+                              'Mở khoá phòng ${room.code}, ${lock.kindLabel}, '
+                              'từ ${formatVietnamDateTime(lock.startsAt)}',
+                          onPressed: busy ? null : open,
+                        ),
+                    ],
                   ),
                   FreeSlot(:final guestStillIn) => _TextRow(
                     icon: Icons.meeting_room_outlined,
@@ -120,12 +145,43 @@ class RoomDayCard extends StatelessWidget {
                   title: 'Khách không đến, không giữ phòng',
                   onOpen: onOpen,
                 ),
+              if (onLock != null)
+                _CardButton(
+                  icon: Icons.lock_outline,
+                  label: 'Khoá phòng',
+                  semanticsLabel: 'Khoá phòng ${room.code}',
+                  onPressed: busy ? null : onLock,
+                ),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class _CardButton extends StatelessWidget {
+  const _CardButton({
+    required this.icon,
+    required this.label,
+    required this.semanticsLabel,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final String semanticsLabel;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+    child: OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon),
+      label: Text(label, semanticsLabel: semanticsLabel),
+    ),
+  );
 }
 
 /// Các đơn không gắn với phòng nào trên lịch.

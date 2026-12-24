@@ -59,9 +59,12 @@ class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
   /// Hộp có thể vừa bị gỡ mà còn trong cây: pop lúc đó là đóng nhầm màn bên
   /// dưới.
   void _close([T? result]) {
-    if (ModalRoute.of(context)?.isActive ?? false) {
-      Navigator.of(context).pop(result);
-    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    // Bảng chọn ngày giờ có thể đang đè lên
+    Navigator.of(context)
+      ..popUntil((r) => r == route)
+      ..pop(result);
   }
 
   Future<void> _send() async {

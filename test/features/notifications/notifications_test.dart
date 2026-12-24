@@ -781,6 +781,23 @@ void main() {
   });
 
   group('Quyền:', () {
+    testWidgets('N11: mất quyền dọn khi chi tiết đang mở thì nút Mở Dọn phòng '
+        'mất theo', (tester) async {
+      repo.all = [notice(1, type: 'ROOM_DIRTY_WAITING')];
+      await open(tester);
+      await tap(tester, find.text('Tin 1'));
+      expect(find.text('Mở Dọn phòng'), findsOneWidget);
+      server.routes[FakeServer.me] = (_) => jsonResponse({
+        ...meJson(),
+        'permissions': [_view, _money],
+      });
+      await server.session.reloadPermissions();
+      await tester.pumpAndSettle();
+      expect(find.text('Mở Dọn phòng'), findsNothing);
+      expect(find.textContaining('Quyền của bạn vừa thay đổi'), findsOneWidget);
+      expect(rooms, isEmpty);
+    });
+
     testWidgets('N11: không có loại nào để xem thì không gọi máy chủ', (
       tester,
     ) async {

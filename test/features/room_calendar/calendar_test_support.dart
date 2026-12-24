@@ -94,10 +94,65 @@ RoomCalendar calendarOf(Map<String, Object?> json, [OrderAccess? access]) =>
       access ?? fullAccess,
     );
 
+typedef LockCall = ({
+  String key,
+  int? unlockId,
+  int? roomId,
+  DateTime? startsAt,
+  DateTime? endsAt,
+  RoomLockKind? kind,
+  String? note,
+});
+
 class FakeRoomCalendarRepository implements RoomCalendarRepository {
   final List<({DateTime date, int? facilityId})> calls = [];
   FutureOr<Map<String, Object?>> Function(DateTime date) onDay = (date) =>
       calendarJson(day: date.day);
+
+  final List<LockCall> writes = [];
+
+  /// Trả khoá vừa tạo; lệnh mở khoá thì bỏ qua kết quả.
+  FutureOr<Map<String, Object?>?> Function(LockCall call) onWrite = (call) =>
+      call.roomId == null
+      ? null
+      : lockJson(9, call.roomId!, call.startsAt!, call.endsAt!);
+
+  @override
+  Future<RoomLock> lock({
+    required int roomId,
+    required DateTime startsAt,
+    required DateTime endsAt,
+    required RoomLockKind kind,
+    required String note,
+    required String idempotencyKey,
+  }) async {
+    final call = (
+      key: idempotencyKey,
+      unlockId: null,
+      roomId: roomId,
+      startsAt: startsAt,
+      endsAt: endsAt,
+      kind: kind,
+      note: note,
+    );
+    writes.add(call);
+    return RoomLock.fromJson(JsonObject.of(await onWrite(call)));
+  }
+
+  @override
+  Future<void> unlock(int lockId, {required String idempotencyKey}) async {
+    final call = (
+      key: idempotencyKey,
+      unlockId: lockId,
+      roomId: null,
+      startsAt: null,
+      endsAt: null,
+      kind: null,
+      note: null,
+    );
+    writes.add(call);
+    await onWrite(call);
+  }
 
   @override
   Future<RoomCalendar> day(

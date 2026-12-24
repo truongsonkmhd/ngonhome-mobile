@@ -72,10 +72,6 @@ String formatStayLength(DateTime checkIn, DateTime checkOut) {
   return '${nights.inDays} đêm';
 }
 
-/// `dd/MM/yyyy HH:mm` theo giờ Việt Nam.
-String formatStamp(DateTime instant) =>
-    '${formatDateDisplay(vietnamDateOf(instant))} ${formatVietnamTime(instant)}';
-
 /// Nhớ điều kiện tìm của một người trong lúc app còn chạy, để đổi thẻ hay đăng
 /// nhập lại sau khi hết phiên thì về đúng chỗ. Không giữ kết quả.
 class RoomSearchMemory {

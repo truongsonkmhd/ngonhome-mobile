@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/time/vietnam_time.dart';
+import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/facility_button.dart';
+import '../../../core/ui/stamp_field.dart';
 import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
@@ -48,8 +50,12 @@ class _RoomSearchPanelState extends State<RoomSearchPanel>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    orderWrites.addListener(_onOrderWritten);
     _open();
   }
+
+  /// Lệnh gửi từ màn trước giờ mới có kết quả.
+  void _onOrderWritten() => _controller.loadNow();
 
   @override
   void didUpdateWidget(RoomSearchPanel oldWidget) {
@@ -85,6 +91,7 @@ class _RoomSearchPanelState extends State<RoomSearchPanel>
 
   @override
   void dispose() {
+    orderWrites.removeListener(_onOrderWritten);
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
@@ -238,7 +245,7 @@ class _SearchForm extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _StampField(
+        StampField(
           label: 'Giờ nhận',
           value: checkIn,
           suggested: vietnamInstant(day, 14, 0),
@@ -247,7 +254,7 @@ class _SearchForm extends StatelessWidget {
           onPicked: controller.setCheckIn,
         ),
         const SizedBox(height: 16),
-        _StampField(
+        StampField(
           label: 'Giờ trả',
           value: checkOut,
           suggested: vietnamInstant(day.add(const Duration(days: 1)), 12, 0),
@@ -305,93 +312,6 @@ class _SearchForm extends StatelessWidget {
           icon: const Icon(Icons.search),
           label: const Text('Tìm phòng trống'),
         ),
-      ],
-    );
-  }
-}
-
-/// Nút ngày giờ: bấm thì chọn ngày rồi chọn giờ. Bỏ dở bước nào cũng giữ
-/// nguyên giá trị cũ.
-class _StampField extends StatelessWidget {
-  const _StampField({
-    required this.label,
-    required this.value,
-    required this.suggested,
-    required this.today,
-    required this.error,
-    required this.onPicked,
-  });
-
-  static final _firstDate = DateTime(2020);
-  static final _lastDate = DateTime(2100, 12, 31);
-
-  final String label;
-  final DateTime? value;
-
-  /// Giá trị mở sẵn trong bảng chọn khi chưa có [value].
-  final DateTime suggested;
-  final DateTime today;
-  final String? error;
-  final ValueChanged<DateTime> onPicked;
-
-  Future<void> _pick(BuildContext context) async {
-    // Hộp chọn ngày làm việc với ngày không có múi giờ
-    DateTime plain(DateTime d) => DateTime(d.year, d.month, d.day);
-    final initial = value ?? suggested;
-    final date = await showDatePicker(
-      context: context,
-      helpText: '$label: chọn ngày',
-      initialDate: plain(vietnamDateOf(initial)),
-      currentDate: plain(today),
-      firstDate: _firstDate,
-      lastDate: _lastDate,
-    );
-    if (date == null || !context.mounted) return;
-    final [hour, minute] = [
-      for (final part in formatVietnamTime(initial).split(':')) int.parse(part),
-    ];
-    final time = await showTimePicker(
-      context: context,
-      helpText: '$label: chọn giờ',
-      initialTime: TimeOfDay(hour: hour, minute: minute),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
-    );
-    if (time == null || !context.mounted) return;
-    onPicked(vietnamInstant(date, time.hour, time.minute));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final value = this.value;
-    final error = this.error;
-    final stamp = value == null ? 'Chọn ngày và giờ' : formatStamp(value);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ExcludeSemantics(
-          child: Text(label, style: Theme.of(context).textTheme.titleSmall),
-        ),
-        const SizedBox(height: 4),
-        OutlinedButton.icon(
-          onPressed: () => _pick(context),
-          style: error == null
-              ? null
-              : OutlinedButton.styleFrom(
-                  side: const BorderSide(color: AppColors.error),
-                ),
-          icon: const Icon(Icons.schedule),
-          label: Text(stamp, semanticsLabel: '$label: $stamp'),
-        ),
-        if (error != null) ...[
-          const SizedBox(height: 4),
-          Semantics(
-            liveRegion: true,
-            child: Text(error, style: const TextStyle(color: AppColors.error)),
-          ),
-        ],
       ],
     );
   }

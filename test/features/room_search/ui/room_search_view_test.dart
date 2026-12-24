@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngonhome_mobile/core/api/api_error.dart';
+import 'package:ngonhome_mobile/core/ui/auto_refresh_binding.dart';
 import 'package:ngonhome_mobile/features/room_search/data/room_search.dart';
 import 'package:ngonhome_mobile/features/room_search/ui/room_search_form.dart';
 import 'package:ngonhome_mobile/features/room_search/ui/room_search_view.dart';
@@ -60,6 +61,23 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('vừa có lệnh ghi thì kết quả đang xem tìm lại', (tester) async {
+    final repo = await _open(tester, results: true);
+    final before = repo.queries.length;
+    orderWrites.changed();
+    await tester.pumpAndSettle();
+    expect(repo.queries, hasLength(before + 1));
+  });
+
+  testWidgets('đang nhập điều kiện thì lệnh ghi không làm app tìm', (
+    tester,
+  ) async {
+    final repo = await _open(tester, form: filledForm);
+    orderWrites.changed();
+    await tester.pumpAndSettle();
+    expect(repo.queries, isEmpty);
+  });
+
   testWidgets('G14: chọn ngày rồi giờ, gợi ý 14:00 và 12:00 hôm sau', (
     tester,
   ) async {

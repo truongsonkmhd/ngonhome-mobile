@@ -6,6 +6,7 @@ import '../../../app/theme.dart';
 import '../../../core/api/api_error.dart';
 import '../../../core/format/money.dart';
 import '../../../core/ui/auto_refresh_binding.dart';
+import '../../../core/ui/write_dialog_host.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../housekeeping/ui/room_board_filter.dart';
 import '../data/order.dart';
@@ -114,7 +115,7 @@ class StayActions extends StatefulWidget {
   State<StayActions> createState() => _StayActionsState();
 }
 
-class _StayActionsState extends State<StayActions> {
+class _StayActionsState extends State<StayActions> with WriteDialogHost {
   bool _busy = false;
 
   /// Kết quả lần bấm trước. Nằm ngay trên nút, không dùng thanh báo nổi vì nó
@@ -124,10 +125,8 @@ class _StayActionsState extends State<StayActions> {
   /// Bản đơn mới nhất đã thấy ở controller hiện tại.
   OrderDetail? _seen;
 
-  /// Hộp đang mở, bản đơn nó hiện, và đã gửi lần nào chưa.
-  DialogRoute<StayReply>? _dialog;
+  /// Bản đơn hộp đang mở hiện.
   OrderDetail? _shown;
-  bool _sent = false;
 
   @override
   void initState() {
@@ -142,10 +141,8 @@ class _StayActionsState extends State<StayActions> {
     oldWidget.controller.removeListener(_onLoaded);
     widget.controller.addListener(_onLoaded);
     _seen = null;
-    // Quyền vừa đổi: hộp đang mở có thể còn số tiền. Không đóng được giữa lúc
-    // dựng màn
-    final dialog = _dialog;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _remove(dialog));
+    // Quyền vừa đổi: hộp đang mở có thể còn số tiền
+    closeWriteDialogAfterFrame();
   }
 
   @override
@@ -154,11 +151,8 @@ class _StayActionsState extends State<StayActions> {
     super.dispose();
   }
 
-  void _remove(DialogRoute<StayReply>? dialog) {
-    if (mounted && dialog != null && dialog.isActive) {
-      Navigator.of(context).removeRoute(dialog);
-    }
-  }
+  @override
+  void onLateWrite() => widget.controller.loadNow();
 
   void _onLoaded() {
     final detail = widget.controller.detail;
@@ -168,7 +162,9 @@ class _StayActionsState extends State<StayActions> {
     // Hộp chưa gửi mà đơn đã khác: nhận, trả không kèm phiên bản nên máy chủ
     // không chặn được. Đã gửi thì giữ hộp để gửi lại cùng khoá
     final shown = _shown;
-    if (shown != null && !_sent && _differs(detail, shown)) _remove(_dialog);
+    if (shown != null && !writeSent && _differs(detail, shown)) {
+      closeWriteDialog();
+    }
   }
 
   static bool _differs(OrderDetail a, OrderDetail b) =>
@@ -209,87 +205,79 @@ class _StayActionsState extends State<StayActions> {
       return _say(_orderChangedText);
     }
 
-    var sent = false;
-    var uncertain = false;
-    Future<StayReply> write(Future<void> Function() call) async {
-      final dialog = _dialog;
-      sent = _sent = uncertain = true;
-      try {
-        await call();
-        uncertain = false;
-        return StayReply.done;
-      } on ApiException catch (e) {
-        uncertain =
-            e.status < 400 || e.status >= 500 || e.code == 'IN_PROGRESS';
-        if (e.code == 'CONFIRMATION_REQUIRED' &&
-            action == StayAction.undoCheckOut) {
-          return StayReply.needsConfirm(e.message);
-        }
-        // Màn sắp bị gỡ, không tải lại bằng phiên đã đổi
-        if (e.code == 'SESSION_CHANGED') sent = false;
-        rethrow;
-      } finally {
-        // Hộp đã bị đóng vì đổi quyền: giờ mới có kết quả nên tải lại, dù
-        // người dùng đã mở hộp khác hay rời màn
-        if (sent && dialog?.isActive != true) {
-          orderWrites.changed();
-          if (mounted) widget.controller.loadNow();
-        }
-      }
-    }
-
     final code = order.code;
     final repository = widget.repository;
-    final facilityName = c.knownFacilityName(order.facilityId);
+    final facilityName = c.facilityName(order.facilityId);
     var reason = '';
-    var reply = await _open(detail, switch (action) {
-      StayAction.checkIn => CheckInDialog(
-        order: order,
-        facilityName: facilityName,
-        now: widget.now(),
-        // Quyền lúc này, không phải lúc mở đơn
-        onOpenRooms: switch (widget.onOpenRooms) {
-          final open? when canOpenRooms(c.permissions) => () => _leaveTo(
-            open,
-            order.facilityId,
+    var sessionChanged = false;
+    Future<StayReply> reply(WriteCall write, Future<void> Function() call) =>
+        write(() async {
+          try {
+            await call();
+            return StayReply.done;
+          } on ApiException catch (e) {
+            sessionChanged = e.code == 'SESSION_CHANGED';
+            if (e.code != 'CONFIRMATION_REQUIRED' ||
+                action != StayAction.undoCheckOut) {
+              rethrow;
+            }
+            return StayReply.needsConfirm(e.message);
+          }
+        });
+
+    _shown = detail;
+    var outcome = await openWriteDialog<StayReply>(
+      (write) => switch (action) {
+        StayAction.checkIn => CheckInDialog(
+          order: order,
+          facilityName: facilityName,
+          now: widget.now(),
+          // Quyền lúc này, không phải lúc mở đơn
+          onOpenRooms: switch (widget.onOpenRooms) {
+            final open? when canOpenRooms(c.permissions) => () => _leaveTo(
+              open,
+              order.facilityId,
+            ),
+            _ => null,
+          },
+          send: (key) =>
+              reply(write, () => repository.checkIn(code, idempotencyKey: key)),
+        ),
+        StayAction.checkOut => CheckOutDialog(
+          order: order,
+          facilityName: facilityName,
+          send: (key) => reply(
+            write,
+            () => repository.checkOut(code, idempotencyKey: key),
           ),
-          _ => null,
-        },
-        send: (key) =>
-            write(() => repository.checkIn(code, idempotencyKey: key)),
-      ),
-      StayAction.checkOut => CheckOutDialog(
-        order: order,
-        facilityName: facilityName,
-        send: (key) =>
-            write(() => repository.checkOut(code, idempotencyKey: key)),
-      ),
-      StayAction.undoCheckOut => UndoCheckOutDialog(
-        detail: detail,
-        facilityName: facilityName,
-        now: widget.now(),
-        send: (text, key) => write(() {
-          reason = text;
-          return repository.undoCheckOut(
-            code,
-            version: detail.version,
-            reason: text,
-            confirm: false,
-            idempotencyKey: key,
-          );
-        }),
-      ),
-    });
-    if (!mounted) return;
-    if (reply?.confirmText case final text? when _unchanged(c)) {
-      reply = await _open(
-        detail,
-        ConfirmUndoDialog(
+        ),
+        StayAction.undoCheckOut => UndoCheckOutDialog(
+          detail: detail,
+          facilityName: facilityName,
+          now: widget.now(),
+          send: (text, key) => reply(write, () {
+            reason = text;
+            return repository.undoCheckOut(
+              code,
+              version: detail.version,
+              reason: text,
+              confirm: false,
+              idempotencyKey: key,
+            );
+          }),
+        ),
+      },
+    );
+    if (outcome.reply?.confirmText case final text?
+        when mounted && _unchanged(c)) {
+      final confirmed = await openWriteDialog<StayReply>(
+        (write) => ConfirmUndoDialog(
           order: order,
           facilityName: facilityName,
           text: text,
           reason: reason,
-          send: (key) => write(
+          send: (key) => reply(
+            write,
             () => repository.undoCheckOut(
               code,
               version: detail.version,
@@ -300,11 +288,19 @@ class _StayActionsState extends State<StayActions> {
           ),
         ),
       );
-      if (!mounted) return;
+      // Hộp đầu đã gửi, dù hộp này bị huỷ
+      outcome = (
+        reply: confirmed.reply,
+        sent: !sessionChanged,
+        uncertain: confirmed.uncertain,
+      );
     }
+    _shown = null;
+    if (!mounted) return;
+    final (reply: answer, :sent, :uncertain) = outcome;
     if (!_unchanged(c)) {
       return _say(
-        sent
+        uncertain || answer?.confirmText == null && answer != null
             ? 'Quyền của bạn vừa thay đổi. Lệnh vừa gửi có thể đã được ghi, '
                   'xem lại trạng thái đơn.'
             : _permissionsChangedText,
@@ -313,7 +309,7 @@ class _StayActionsState extends State<StayActions> {
     if (!sent) {
       // Đơn đổi khi hộp đang mở nên hộp bị gỡ
       final latest = c.detail;
-      if (reply == null && latest != null && _differs(latest, detail)) {
+      if (answer == null && latest != null && _differs(latest, detail)) {
         _say(_orderChangedText);
       }
       return;
@@ -321,7 +317,7 @@ class _StayActionsState extends State<StayActions> {
     orderWrites.changed();
     final after = await c.reload();
     if (!mounted) return;
-    if (reply == null || reply.confirmText != null) {
+    if (answer == null || answer.confirmText != null) {
       if (after == null && uncertain) {
         _say(
           'Lệnh ${action.label} có thể đã được ghi. Chưa tải lại được đơn, '
@@ -345,23 +341,6 @@ class _StayActionsState extends State<StayActions> {
           : 'Máy chủ đã nhận lệnh ${action.label}, nhưng đơn vừa đổi tiếp. '
                 'Xem lại trạng thái đơn.',
     );
-  }
-
-  /// Mở hộp hiện bản đơn [shown].
-  Future<StayReply?> _open(OrderDetail shown, Widget dialog) async {
-    final route = DialogRoute<StayReply>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => dialog,
-    );
-    _dialog = route;
-    _shown = shown;
-    _sent = false;
-    // Phiên kết thúc thì hộp mất theo Navigator của các màn sau đăng nhập
-    final reply = await Navigator.of(context).push(route);
-    _dialog = null;
-    _shown = null;
-    return reply;
   }
 
   /// Không lọc Bẩn: phòng đang có người dọn cũng bị từ chối mà không nằm ở đó.

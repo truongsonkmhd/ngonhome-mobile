@@ -96,17 +96,7 @@ class OrderDetailController extends AutoRefreshController<int, OrderDetail> {
   Set<String> get permissions => _permissions;
 
   /// Tải mới, bỏ lần đang chạy. Null khi không lấy được bản mới.
-  Future<OrderDetail?> reload() async {
-    final before = _detail;
-    await load();
-    while (loading && !disposed) {
-      await refresh();
-    }
-    final detail = _detail;
-    return disposed || staleSince != null || identical(detail, before)
-        ? null
-        : detail;
-  }
+  Future<OrderDetail?> reload() async => await loadFresh() ? _detail : null;
 
   @override
   bool get polls => false;

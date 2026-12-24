@@ -8,7 +8,8 @@
 // BillFileService, và BookingQueryService.calendar, và CustomerService.search,
 // CustomerStayService, và ReportOverviewService, ReportService,
 // ReportLedgerService, và NotificationService, NotificationType,
-// NotificationText, và StayService, OrderAccess (nhận, trả, hoàn tác trả phòng).
+// NotificationText, và StayService, OrderAccess (nhận, trả, hoàn tác trả
+// phòng), và RoomLockController, RoomLockService (khoá, mở khoá phòng).
 // Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
@@ -187,6 +188,8 @@ class QaLock {
     this.kind = 'OTHER',
     this.note,
     this.deleted = false,
+    this.by = 'user:nguoi.mau',
+    this.createdAt,
   });
 
   final int roomId;
@@ -197,6 +200,10 @@ class QaLock {
   final String kind;
   final String? note;
   bool deleted;
+
+  /// created_by, dạng CurrentActor.name().
+  final String by;
+  final DateTime? createdAt;
 }
 
 /// Một dòng booking_order. Lịch out và việc dọn theo đơn đều suy ra từ đây.
@@ -617,6 +624,9 @@ typedef QaTaskWrite = ({
 /// Một lần đơn thật sự đổi trạng thái: check-in, check-out, undo-check-out.
 typedef QaStayWrite = ({int code, String command, String by});
 
+/// Một dòng nhật ký ROOM_LOCKED hoặc ROOM_UNLOCKED.
+typedef QaLockWrite = ({int id, String action, String by});
+
 /// Một lần ghi chú đồ ăn thật sự đổi; note null là xoá.
 typedef QaFoodWrite = ({int roomId, String? note, String by});
 
@@ -786,6 +796,7 @@ class QaServer extends http.BaseClient {
   /// Đơn mà sổ và dòng dịch vụ được ghi vào lúc này.
   static final _recorded = DateTime.utc(2026, 12, 22, 7, 5);
 
+  /// Mã của khoá là số thứ tự trong danh sách, tính từ 1: không gỡ khỏi đây.
   List<QaLock> locks = [];
 
   /// Bảng alert, kể cả dòng đã đóng. Đọc Tổng quan hay Cảnh báo là đồng bộ lại.
@@ -832,6 +843,7 @@ class QaServer extends http.BaseClient {
   final List<QaTaskWrite> taskWrites = [];
   final List<QaFoodWrite> foodWrites = [];
   final List<QaStayWrite> stayWrites = [];
+  final List<QaLockWrite> lockWrites = [];
 
   /// Bảng notification, thứ tự nào cũng được.
   List<QaNotification> notifications = [];
@@ -939,6 +951,8 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get stayCalls => calls.where(
     (c) => RegExp(r'^/api/orders/\d+/(check-|undo-)').hasMatch(c.path),
   );
+  Iterable<QaCall> get lockCalls =>
+      calls.where((c) => RegExp(r'^/api/room-locks(/|$)').hasMatch(c.path));
   Iterable<QaCall> get customerLists => to('/api/customers');
   Iterable<QaCall> get customerStays => calls.where(
     (c) => RegExp(r'^/api/customers/\d+/stays$').hasMatch(c.path),
@@ -1209,6 +1223,8 @@ class QaServer extends http.BaseClient {
         return _notificationSummary(user, call);
       case 'POST /api/notifications/read-all':
         return _readAllNotifications(user, call);
+      case 'POST /api/room-locks':
+        return _createLocks(user, call);
     }
     const photoPath = '/api/room-photos/';
     if (call.method == 'GET' && call.path.startsWith(photoPath)) {
@@ -1233,6 +1249,7 @@ class QaServer extends http.BaseClient {
     final checkIn = idIn(r'/api/orders/(\d+)/check-in');
     final checkOut = idIn(r'/api/orders/(\d+)/check-out');
     final undo = idIn(r'/api/orders/(\d+)/undo-check-out');
+    final lock = idIn(r'/api/room-locks/(\d+)');
     return switch (call.method) {
       'POST' when checkIn != null => _checkIn(user, checkIn, call),
       'POST' when checkOut != null => _checkOut(user, checkOut, call),
@@ -1242,6 +1259,7 @@ class QaServer extends http.BaseClient {
       'GET' when stays != null => _customerStays(user, stays),
       'PUT' when status != null => _setStatus(user, status, call),
       'PUT' when food != null => _reportFood(user, food, call),
+      'DELETE' when lock != null => _deleteLock(user, lock, call),
       'DELETE' when food != null => _clearFood(user, food, call),
       'PUT' when order != null => _updateOrderTask(user, order, call),
       'PUT' when task != null => _updateTask(user, task, call),
@@ -3149,20 +3167,179 @@ class QaServer extends http.BaseClient {
             'unassigned': b.unassigned,
           },
       ],
-      'locks': [
-        for (final (:id, lock: l) in locked)
-          {
-            'id': id,
-            'roomId': l.roomId,
-            'startsAt': qaInstant(l.startsAt),
-            'endsAt': qaInstant(l.endsAt),
-            'kind': l.kind,
-            'note': l.note,
-            'createdBy': 'user:nguoi.mau',
-            'createdAt': qaInstant(_recorded),
-          },
-      ],
+      'locks': [for (final (:id, lock: l) in locked) _lockJson(id, l)],
     });
+  }
+
+  Map<String, Object?> _lockJson(int id, QaLock l) => {
+    'id': id,
+    'roomId': l.roomId,
+    'startsAt': qaInstant(l.startsAt),
+    'endsAt': qaInstant(l.endsAt),
+    'kind': l.kind,
+    'note': l.note,
+    'createdBy': l.by,
+    'createdAt': qaInstant(l.createdAt ?? _recorded),
+  };
+
+  // --------------------------------------------------- Khoá, mở khoá phòng
+
+  /// RoomLockController.create: quyền, dạng thân (400), khoá chống trùng, rồi
+  /// luật của RoomLockService.
+  _Reply _createLocks(QaUser user, QaCall call) {
+    if (!user.permissions.contains(permCreate)) return _forbidden;
+    final {
+      'roomIds': ids,
+      'startsAt': start,
+      'endsAt': end,
+      'kind': kind,
+      'note': note,
+    } = {
+      for (final k in ['roomIds', 'startsAt', 'endsAt', 'kind', 'note'])
+        k: call.body[k],
+    };
+    // Jackson không đọc được thì 400 BAD_REQUEST; giờ phải kèm múi giờ
+    DateTime? time(Object? raw) =>
+        raw is String && RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(raw)
+        ? _parseTime(raw)
+        : null;
+    final (from, to) = (time(start), time(end));
+    if ((ids != null && (ids is! List || ids.any((i) => i is! int?))) ||
+        (start != null && from == null) ||
+        (end != null && to == null) ||
+        kind is! String? ||
+        note is! String?) {
+      return _badRequest;
+    }
+    final roomIds = (ids as List? ?? const []).cast<int?>();
+    if (roomIds.isEmpty ||
+        roomIds.length > 50 ||
+        roomIds.any((i) => i == null || i < 1) ||
+        from == null ||
+        to == null ||
+        !const ['MAINTENANCE', 'GUEST_HOLD', 'OTHER'].contains(kind) ||
+        (note != null && note.length > 500)) {
+      return _badBody;
+    }
+    final reply = _runOnce(user, call, 'POST /api/room-locks', {
+      'roomIds': roomIds,
+      'startsAt': from.toIso8601String(),
+      'endsAt': to.toIso8601String(),
+      'kind': kind,
+      'note': note,
+    }, () => _doLock(user, roomIds.cast(), from, to, kind!, note));
+    return reply.status == 200 ? _Reply(201, reply.json) : reply;
+  }
+
+  _Reply _doLock(
+    QaUser user,
+    List<int> roomIds,
+    DateTime from,
+    DateTime to,
+    String kind,
+    String? note,
+  ) {
+    if (roomIds.toSet().length < roomIds.length) {
+      return _invalid('Danh sách phòng bị lặp hoặc có ô trống.');
+    }
+    if (!to.isAfter(from)) {
+      return _invalid('Giờ kết thúc khoá phải sau giờ bắt đầu.');
+    }
+    if (to.difference(from) > const Duration(days: 366)) {
+      return _invalid('Mỗi lần khoá tối đa 366 ngày.');
+    }
+    bool overlaps(DateTime start, DateTime end) =>
+        start.isBefore(to) && from.isBefore(end);
+    String vn(DateTime t) {
+      final v = t.toUtc().add(const Duration(hours: 7)).toIso8601String();
+      final [y, m, d] = v.substring(0, 10).split('-');
+      return '${v.substring(11, 16)} $d/$m/$y';
+    }
+
+    // Được tất cả hoặc không phòng nào
+    final ordered = [...roomIds]..sort();
+    for (final id in ordered) {
+      final place = rooms.where((r) => r.id == id).firstOrNull;
+      if (place == null) {
+        return _error(404, 'NOT_FOUND', 'Không tìm thấy phòng $id.');
+      }
+      if (rooms.any((bed) => bed.parentId == id)) {
+        return _invalid(
+          'Phòng ${place.code} là phòng chứa giường, hãy chọn từng giường.',
+        );
+      }
+      // occupancy của đơn đã gồm giờ dọn
+      final hits = [
+        for (final b in bookings)
+          if (b.roomId == id &&
+              !b._closed &&
+              !b.unassigned &&
+              overlaps(b.checkIn, b.occupiedUntil))
+            b,
+      ]..sort(_byCheckIn);
+      if (hits.firstOrNull case final hit?) {
+        return _conflict(
+          'ROOM_LOCK_ORDER_OVERLAP',
+          'Phòng ${place.code} đã có đơn ${hit.code} từ ${vn(hit.checkIn)} '
+              'đến ${vn(hit.checkOut)}, không khoá được.',
+          {'roomId': id, 'orderCode': hit.code},
+        );
+      }
+      final taken = [
+        for (final (i, l) in locks.indexed)
+          if (l.roomId == id && !l.deleted && overlaps(l.startsAt, l.endsAt))
+            (id: i + 1, at: l.startsAt),
+      ]..sort((a, b) => a.at.compareTo(b.at));
+      if (taken.firstOrNull case final hit?) {
+        return _conflict(
+          'ROOM_LOCK_OVERLAP',
+          'Phòng ${place.code} đã bị khoá trùng khoảng này.',
+          {'roomId': id, 'lockId': hit.id},
+        );
+      }
+    }
+    final by = 'user:${user.username}';
+    final text = note?.trim() ?? '';
+    final items = <Object?>[];
+    for (final id in ordered) {
+      final lock = QaLock(
+        id,
+        from,
+        to,
+        kind: kind,
+        note: text.isEmpty ? null : text,
+        by: by,
+        createdAt: wallClock(),
+      );
+      locks = [...locks, lock];
+      lockWrites.add((id: locks.length, action: 'ROOM_LOCKED', by: by));
+      items.add(_lockJson(locks.length, lock));
+    }
+    return _Reply(200, {'items': items});
+  }
+
+  /// RoomLockService.delete: đã gỡ thì trả như thành công, không ghi lần hai.
+  _Reply _deleteLock(QaUser user, int id, QaCall call) {
+    if (!user.permissions.contains(permCreate)) return _forbidden;
+    final reply = _runOnce(
+      user,
+      call,
+      'DELETE /api/room-locks/$id',
+      const {},
+      () {
+        if (id < 1 || id > locks.length) {
+          return _error(404, 'NOT_FOUND', 'Không tìm thấy khoá phòng $id.');
+        }
+        final lock = locks[id - 1];
+        if (!lock.deleted) {
+          lock.deleted = true;
+          final by = 'user:${user.username}';
+          lockWrites.add((id: id, action: 'ROOM_UNLOCKED', by: by));
+        }
+        return _Reply(200, true);
+      },
+    );
+    return reply.status == 200 ? _Reply(204) : reply;
   }
 
   // ------------------------------------------------- Gợi ý, báo giá, ảnh

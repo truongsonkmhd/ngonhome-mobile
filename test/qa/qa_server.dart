@@ -8,7 +8,8 @@
 // BillFileService, và BookingQueryService.calendar, và CustomerService.search,
 // CustomerStayService, và ReportOverviewService, ReportService,
 // ReportLedgerService, và NotificationService, NotificationType,
-// NotificationText. Không dùng lại đồ giả của các test khác.
+// NotificationText, và StayService, OrderAccess (nhận, trả, hoàn tác trả phòng).
+// Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
 // thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
@@ -35,6 +36,27 @@ const permPay = 'payment.create';
 const permReport = 'report.view';
 const permCreate = 'booking.create';
 const permPrice = 'price.manage';
+const permCheckIn = 'stay.check_in';
+const permCheckOut = 'stay.check_out';
+const permUndo = 'stay.undo_check_out';
+
+/// Bản máy chủ đang được chép; bản sau có đủ luật của bản trước.
+enum QaBackend {
+  /// 1bc63da.
+  old,
+
+  /// origin/main 878b628: hoàn tác hỏi lại khi phòng đã có khách sau, trả lại
+  /// thì mở lại việc Dọn trả và không đụng phòng của khách sau, đơn vừa quá giờ
+  /// đứng đầu. Không có 4b51f1a: Dọn trả đang làm không về chờ.
+  current,
+
+  /// PR 13: danh bạ cần guest.contact_view, báo cáo nợ cần booking.view mới có
+  /// từng đơn, khách ở lố dưới 12 giờ thì phòng chưa trống.
+  next;
+
+  bool get asksWhenOccupied => this != old;
+  bool get guardsContacts => this == next;
+}
 
 class QaUser {
   QaUser({
@@ -196,7 +218,7 @@ class QaBooking {
     this.roomCharge = 1000000,
     int? systemPrice,
     this.priceOverrideReason,
-    this.actualIn,
+    DateTime? actualIn,
     this.payments = const [],
     this.lines = const [],
     this.bufferMinutes = 30,
@@ -204,7 +226,9 @@ class QaBooking {
     this.pastCheckout = false,
     this.customerId,
     this.sourceId = 1,
-  }) : systemPrice = systemPrice ?? roomCharge,
+    this.version = 1,
+  }) : actualIn = actualIn == null ? null : _seconds(actualIn),
+       systemPrice = systemPrice ?? roomCharge,
        checkIn = _seconds(checkIn),
        checkOut = _seconds(checkOut),
        actualOut = status == 'COMPLETED'
@@ -237,7 +261,13 @@ class QaBooking {
   final int roomCharge;
   final int systemPrice;
   final String? priceOverrideReason;
-  final DateTime? actualIn;
+  DateTime? actualIn;
+
+  /// Tăng một mỗi lần đơn bị ghi.
+  int version;
+
+  /// before.actualCheckOutAt của lần ORDER_CHECK_OUT_UNDONE sau cùng.
+  DateTime? undoneOut;
 
   /// Sổ thanh toán. Để trống mà [balance] khác tiền phòng thì coi như đã thu
   /// phần chênh; không trống thì phải khớp [balance].
@@ -584,6 +614,9 @@ typedef QaTaskWrite = ({
   String by,
 });
 
+/// Một lần đơn thật sự đổi trạng thái: check-in, check-out, undo-check-out.
+typedef QaStayWrite = ({int code, String command, String by});
+
 /// Một lần ghi chú đồ ăn thật sự đổi; note null là xoá.
 typedef QaFoodWrite = ({int roomId, String? note, String by});
 
@@ -699,6 +732,7 @@ class QaServer extends http.BaseClient {
 
   final List<QaUser> users;
   final List<QaCall> calls = [];
+  QaBackend backend = QaBackend.old;
   final _refresh = <String, _Refresh>{};
   final _access = <String, _Access>{};
   int _serial = 0;
@@ -797,6 +831,7 @@ class QaServer extends http.BaseClient {
   List<QaTask> tasks = [];
   final List<QaTaskWrite> taskWrites = [];
   final List<QaFoodWrite> foodWrites = [];
+  final List<QaStayWrite> stayWrites = [];
 
   /// Bảng notification, thứ tự nào cũng được.
   List<QaNotification> notifications = [];
@@ -901,6 +936,9 @@ class QaServer extends http.BaseClient {
   Iterable<QaCall> get overdues => to('/api/orders/overdue');
   Iterable<QaCall> get orderDetails =>
       calls.where((c) => RegExp(r'^/api/orders/\d+$').hasMatch(c.path));
+  Iterable<QaCall> get stayCalls => calls.where(
+    (c) => RegExp(r'^/api/orders/\d+/(check-|undo-)').hasMatch(c.path),
+  );
   Iterable<QaCall> get customerLists => to('/api/customers');
   Iterable<QaCall> get customerStays => calls.where(
     (c) => RegExp(r'^/api/customers/\d+/stays$').hasMatch(c.path),
@@ -938,10 +976,18 @@ class QaServer extends http.BaseClient {
     String path, {
     Map<String, String> query = const {},
     Map<String, Object?> body = const {},
+    String? key,
   }) {
     final reply = _business(
       user,
-      QaCall(method, path, query, null, body, key: 'may-khac-${++_others}'),
+      QaCall(
+        method,
+        path,
+        query,
+        null,
+        body,
+        key: key ?? 'may-khac-${++_others}',
+      ),
     );
     return (reply.status, reply.json);
   }
@@ -960,36 +1006,21 @@ class QaServer extends http.BaseClient {
     if (order.status != 'NEW' || room(order.roomId).status != 'CLEAN') {
       throw StateError('Không nhận phòng được.');
     }
-    order.status = 'IN_STAY';
+    _doCheckIn(order, 'le.tan');
   }
 
-  /// Lễ tân trả phòng cho khách (StayService): phòng sang Bẩn. Dọn trả bắt đầu
-  /// trễ, khi phòng đã được báo sạch sau giờ trả, thì về chờ.
+  /// Lễ tân trả phòng cho khách, đơn đã cân tiền.
   void checkOut(int code) {
     final order = booking(code);
     if (order.status != 'IN_STAY') throw StateError('Không trả phòng được.');
-    order
-      ..status = 'COMPLETED'
-      ..actualOut = _seconds(wallClock());
-    final place = room(order.roomId);
-    final row = taskOf(code, 'CHECKOUT');
-    final changedAt = place.changedAt;
-    if (row?.status == 'IN_PROGRESS' &&
-        place.status == 'CLEAN' &&
-        changedAt != null &&
-        !changedAt.isBefore(order.checkOut)) {
-      _writeRow(row!, 'PENDING', 'le.tan');
-    }
-    _setRoom(place, 'DIRTY', 'le.tan');
+    _doCheckOut(order, 'le.tan');
   }
 
   /// Lễ tân hoàn tác trả phòng: phòng giữ nguyên trạng thái.
   void undoCheckOut(int code) {
     final order = booking(code);
     if (order.status != 'COMPLETED') throw StateError('Không hoàn tác được.');
-    order
-      ..status = 'IN_STAY'
-      ..actualOut = null;
+    _doUndoCheckOut(order, 'le.tan');
   }
 
   /// Mọi access token đang có hết hạn ngay, phiên vẫn sống.
@@ -1199,7 +1230,13 @@ class QaServer extends http.BaseClient {
     final detail = idIn(r'/api/orders/(\d+)');
     final stays = idIn(r'/api/customers/(\d+)/stays');
     final notice = idIn(r'/api/notifications/(\d+)/read');
+    final checkIn = idIn(r'/api/orders/(\d+)/check-in');
+    final checkOut = idIn(r'/api/orders/(\d+)/check-out');
+    final undo = idIn(r'/api/orders/(\d+)/undo-check-out');
     return switch (call.method) {
+      'POST' when checkIn != null => _checkIn(user, checkIn, call),
+      'POST' when checkOut != null => _checkOut(user, checkOut, call),
+      'POST' when undo != null => _undoCheckOut(user, undo, call),
       'POST' when notice != null => _readNotification(user, notice, call),
       'GET' when detail != null => _orderDetail(user, detail),
       'GET' when stays != null => _customerStays(user, stays),
@@ -2083,7 +2120,12 @@ class QaServer extends http.BaseClient {
   // ---------------------------------------------- Đơn, quá giờ, ảnh bill
 
   /// OrderReader.summary, withoutMoney: ALWAYS, trường trống vẫn có, bằng null.
-  Map<String, Object?> _summary(QaUser user, QaBooking b) {
+  Map<String, Object?> _summary(QaUser user, QaBooking b) => {
+    ..._fullSummary(b),
+    if (!_seesMoney(user)) 'money': null,
+  };
+
+  Map<String, Object?> _fullSummary(QaBooking b) {
     final size = b.groupKey == null
         ? 1
         : bookings.where((o) => o.groupKey == b.groupKey).length;
@@ -2098,8 +2140,8 @@ class QaServer extends http.BaseClient {
       'bookingSourceName': 'Nguồn mẫu',
       'checkInAt': qaInstant(b.checkIn),
       'checkOutAt': qaInstant(b.checkOut),
-      'money': _seesMoney(user) ? b._money : null,
-      'version': 1,
+      'money': b._money,
+      'version': b.version,
       'groupKey': size > 1 ? b.groupKey : null,
       'groupSize': size,
       'unassigned': b.unassigned,
@@ -2144,11 +2186,16 @@ class QaServer extends http.BaseClient {
       .replaceAll(RegExp(r'[\s.()-]'), '')
       .replaceFirst(RegExp(r'^\+84'), '0');
 
-  /// CustomerController.search, CustomerService.search. Chỉ đòi booking.view:
-  /// thiếu guest.contact_view thì mất đúng số điện thoại, còn tên, kênh liên hệ,
-  /// ghi chú vẫn trả.
+  /// Quyền đọc danh bạ khách; trước PR 13 chỉ đòi booking.view.
+  bool _seesCustomers(QaUser user) =>
+      user.permissions.contains(permBooking) &&
+      (!backend.guardsContacts || user.permissions.contains(permContact));
+
+  /// CustomerController.search, CustomerService.search. Trước PR 13, thiếu
+  /// guest.contact_view thì mất đúng số điện thoại, còn tên, kênh liên hệ, ghi
+  /// chú vẫn trả.
   _Reply _customerList(QaUser user, QaCall call) {
-    if (!user.permissions.contains(permBooking)) return _forbidden;
+    if (!_seesCustomers(user)) return _forbidden;
     final query = call.query;
     if (!const {'q', 'page', 'size'}.containsAll(query.keys)) {
       throw UnimplementedError('QaServer chưa dựng: ${query.keys}');
@@ -2203,10 +2250,9 @@ class QaServer extends http.BaseClient {
     });
   }
 
-  /// ReportController.customerStays, CustomerStayService.get. Cũng chỉ đòi
-  /// booking.view. NON_NULL: thiếu money.view thì vắng hẳn các trường tiền.
+  /// ReportController.customerStays, CustomerStayService.get. NON_NULL: thiếu money.view thì vắng hẳn các trường tiền.
   _Reply _customerStays(QaUser user, int id) {
-    if (!user.permissions.contains(permBooking)) return _forbidden;
+    if (!_seesCustomers(user)) return _forbidden;
     final customer = customers
         .where((c) => c.id == id && !c.deleted)
         .firstOrNull;
@@ -2364,6 +2410,7 @@ class QaServer extends http.BaseClient {
   /// tiền kể cả khi người gọi thiếu money.view.
   _Reply _overdue(QaUser user, int? facilityId) {
     final now = wallClock();
+    if (backend.asksWhenOccupied) return _overdueNewestFirst(user, facilityId);
     final rows =
         [
           for (final b in bookings)
@@ -2388,6 +2435,38 @@ class QaServer extends http.BaseClient {
     });
   }
 
+  /// OrderReader.overdue từ 4845cff: mỗi trạng thái 300 đơn mới quá giờ nhất.
+  _Reply _overdueNewestFirst(QaUser user, int? facilityId) {
+    final now = wallClock();
+    DateTime lateAt(QaBooking b) => b.status == 'NEW' ? b.checkIn : b.checkOut;
+    List<QaBooking> late(String status) =>
+        ([
+              for (final b in bookings)
+                if (b.status == status &&
+                    lateAt(b).isBefore(now) &&
+                    (facilityId == null ||
+                        room(b.roomId).facilityId == facilityId))
+                  b,
+            ]..sort((a, b) {
+              final by = lateAt(b).compareTo(lateAt(a));
+              return by != 0 ? by : b.code.compareTo(a.code);
+            }))
+            .take(300)
+            .toList();
+    final out = late('IN_STAY');
+    return _Reply(200, {
+      'paidAwaitingCheckout': [
+        for (final b in out)
+          if (b.balance == 0) _summary(user, b),
+      ],
+      'withBalance': [
+        for (final b in out)
+          if (b.balance != 0) _summary(user, b),
+      ],
+      'notCheckedIn': [for (final b in late('NEW')) _summary(user, b)],
+    });
+  }
+
   /// OrderReader.detail rồi OrderDetail.forCaller.
   _Reply _orderDetail(QaUser user, int code) {
     if (!user.permissions.contains(permBooking)) return _forbidden;
@@ -2395,8 +2474,26 @@ class QaServer extends http.BaseClient {
     if (b == null) {
       return _error(404, 'NOT_FOUND', 'Không tìm thấy đơn $code.');
     }
-    final money = _seesMoney(user);
-    final contact = leakContact || user.permissions.contains(permContact);
+    return _Reply(200, _forCaller(user, _detail(b)));
+  }
+
+  /// OrderDetail.forCaller.
+  Map<String, Object?> _forCaller(QaUser user, Map<String, Object?> full) => {
+    ...full,
+    if (!leakContact && !user.permissions.contains(permContact))
+      'customerPhone': null,
+    if (!_seesMoney(user)) ...{
+      'money': null,
+      'systemPrice': null,
+      'priceOverrideReason': null,
+      'priceFormula': <String>[],
+      'payments': <Object>[],
+      'serviceLines': <Object>[],
+    },
+  };
+
+  /// OrderReader.detail, chưa lọc theo quyền.
+  Map<String, Object?> _detail(QaBooking b) {
     final next = [
       if (!b.unassigned)
         for (final o in bookings)
@@ -2409,17 +2506,17 @@ class QaServer extends http.BaseClient {
     ]..sort((a, b) => a.checkIn.compareTo(b.checkIn));
     final at = qaInstant(_recorded);
     String? instant(DateTime? t) => t == null ? null : qaInstant(t);
-    return _Reply(200, {
-      ..._summary(user, b),
-      'customerId': b.customerId ?? 5000 + code,
-      'customerPhone': contact ? b.phone : null,
+    return {
+      ..._fullSummary(b),
+      'customerId': b.customerId ?? 5000 + b.code,
+      'customerPhone': b.phone,
       'bookingSourceId': 1,
       'guestCount': 2,
-      'systemPrice': money ? b.systemPrice : null,
+      'systemPrice': b.systemPrice,
       // Không xét money.view, đúng như máy chủ
       'priceOverridden': b.roomCharge != b.systemPrice,
-      'priceOverrideReason': money ? b.priceOverrideReason : null,
-      'priceFormula': money ? ['Công thức mẫu'] : <String>[],
+      'priceOverrideReason': b.priceOverrideReason,
+      'priceFormula': ['Công thức mẫu'],
       'actualCheckInAt': instant(b.actualIn),
       'actualCheckOutAt': instant(b.actualOut),
       'cancelReason': b.cancelReason,
@@ -2432,46 +2529,44 @@ class QaServer extends http.BaseClient {
               'checkInAt': qaInstant(next.first.checkIn),
             },
       'payments': [
-        if (money)
-          for (final p in b.payments)
-            {
-              'id': p.id,
-              'kind': p.kind,
-              'amount': p.amount,
-              'paymentMethodId': p.transfer ? 1 : 2,
-              'paymentMethodName': p.transfer ? 'Chuyển khoản' : 'Tiền mặt',
-              'receivedAt': instant(p.receivedAt) ?? at,
-              'recordedAt': at,
-              'recordedBy': 'user:thungan.mau',
-              'note': p.note,
-              'reason': p.reason,
-              'bankTransactionRef': p.bankRef,
-              'reversesPaymentId': p.reversesId,
-              'reversed': b.payments.any((r) => r.reversesId == p.id),
-              'billFileIds': p.billIds,
-              'missingBill':
-                  p.kind == 'PAYMENT' && p.transfer && p.billIds.isEmpty,
-            },
+        for (final p in b.payments)
+          {
+            'id': p.id,
+            'kind': p.kind,
+            'amount': p.amount,
+            'paymentMethodId': p.transfer ? 1 : 2,
+            'paymentMethodName': p.transfer ? 'Chuyển khoản' : 'Tiền mặt',
+            'receivedAt': instant(p.receivedAt) ?? at,
+            'recordedAt': at,
+            'recordedBy': 'user:thungan.mau',
+            'note': p.note,
+            'reason': p.reason,
+            'bankTransactionRef': p.bankRef,
+            'reversesPaymentId': p.reversesId,
+            'reversed': b.payments.any((r) => r.reversesId == p.id),
+            'billFileIds': p.billIds,
+            'missingBill':
+                p.kind == 'PAYMENT' && p.transfer && p.billIds.isEmpty,
+          },
       ],
       'serviceLines': [
-        if (money)
-          for (final l in b.lines)
-            {
-              'id': l.id,
-              'serviceItemId': 1,
-              'serviceName': l.name,
-              'quantity': l.quantity,
-              'unitPrice': l.unitPrice,
-              'lineTotal': l.quantity * l.unitPrice,
-              'serviceDate': l.serviceDate,
-              'extraHourFrom': null,
-              'extraHourTo': null,
-              'note': l.note,
-              'reason': l.reason,
-              'deleted': l.deleted,
-              'createdAt': at,
-              'createdBy': 'user:thungan.mau',
-            },
+        for (final l in b.lines)
+          {
+            'id': l.id,
+            'serviceItemId': 1,
+            'serviceName': l.name,
+            'quantity': l.quantity,
+            'unitPrice': l.unitPrice,
+            'lineTotal': l.quantity * l.unitPrice,
+            'serviceDate': l.serviceDate,
+            'extraHourFrom': null,
+            'extraHourTo': null,
+            'note': l.note,
+            'reason': l.reason,
+            'deleted': l.deleted,
+            'createdAt': at,
+            'createdBy': 'user:thungan.mau',
+          },
       ],
       'createdAt': at,
       'createdBy': 'user:thungan.mau',
@@ -2486,7 +2581,284 @@ class QaServer extends http.BaseClient {
                 'status': o.status,
               },
       ],
+    };
+  }
+
+  // ------------------------------------------- Nhận, trả, hoàn tác trả phòng
+
+  /// StayService.STALE_STAY_HOURS.
+  static const _staleStay = Duration(hours: 12);
+
+  _Reply _checkIn(QaUser user, int code, QaCall call) =>
+      _stay(user, code, 'check-in', permCheckIn, call, const {}, (b) {
+        if (b.status == 'IN_STAY') return null;
+        if (b.status != 'NEW') {
+          return _invalidStatus(
+            'Đơn $code đã ${_closedLabel(b)}, không nhận phòng được.',
+          );
+        }
+        if (b.unassigned) {
+          return _error(
+            409,
+            'ORDER_UNASSIGNED',
+            'Đơn $code đang ở Phòng chưa xếp, chưa nhận phòng được. Đổi sang '
+                'phòng trống trước.',
+          );
+        }
+        final place = room(b.roomId);
+        if (place.status != 'CLEAN') {
+          return _conflict(
+            'ROOM_NOT_CLEAN',
+            'Phòng ${place.code} chưa dọn, chưa nhận phòng được.',
+            {'roomId': place.id},
+          );
+        }
+        _doCheckIn(b, user.username);
+        return null;
+      });
+
+  _Reply _checkOut(QaUser user, int code, QaCall call) => _stay(
+    user,
+    code,
+    'check-out',
+    permCheckOut,
+    call,
+    const {},
+    (b) {
+      if (b.status == 'COMPLETED') return null;
+      if (b.status != 'IN_STAY') {
+        return _invalidStatus(
+          b.status == 'NEW'
+              ? 'Đơn $code chưa nhận phòng, chưa trả phòng được.'
+              : 'Đơn $code đã huỷ, không trả phòng được.',
+        );
+      }
+      final balance = b._money['balance']!;
+      if (balance != 0) {
+        String dong(int v) => _dong(v).replaceFirst(' đ', ' đồng');
+        // Số tiền có cả trong câu lẫn details, không xét money.view
+        return _conflict(
+          'BALANCE_NOT_ZERO',
+          balance > 0
+              ? 'Đơn $code còn thiếu ${dong(balance)}, chưa trả phòng được.'
+              : 'Đơn $code đang thu thừa ${dong(-balance)}, hãy đảo khoản thu '
+                    'thừa trước khi trả phòng.',
+          {'balance': balance},
+        );
+      }
+      _doCheckOut(b, user.username);
+      return null;
+    },
+  );
+
+  _Reply _undoCheckOut(QaUser user, int code, QaCall call) {
+    if (!user.permissions.contains(permUndo)) return _forbidden;
+    final body = call.body;
+    final (version, reason) = (body['version'], body['reason']);
+    // Bản cũ không có trường này và bỏ qua trường lạ
+    final confirm = backend.asksWhenOccupied ? body['confirm'] : null;
+    if ((version != null && version is! int) ||
+        (reason != null && reason is! String) ||
+        (confirm != null && confirm is! bool)) {
+      return _badRequest;
+    }
+    if (version is! int || version < 0) return _badBody;
+    if (reason is! String || reason.trim().isEmpty || reason.length > 500) {
+      return _badBody;
+    }
+    return _stay(
+      user,
+      code,
+      'undo-check-out',
+      permUndo,
+      call,
+      {
+        'version': version,
+        'reason': reason,
+        if (backend.asksWhenOccupied) 'confirm': confirm == true,
+      },
+      (b) {
+        if (b.status == 'IN_STAY') return null;
+        if (b.status != 'COMPLETED') {
+          return _invalidStatus(
+            b.status == 'NEW'
+                ? 'Đơn $code chưa nhận phòng, không có gì để hoàn tác.'
+                : 'Đơn $code đã ${_closedLabel(b)}, không hoàn tác trả phòng '
+                      'được.',
+          );
+        }
+        if (b.version != version) {
+          return _error(
+            409,
+            'VERSION_CONFLICT',
+            'Mục này vừa được người khác sửa. Hãy tải lại trang rồi sửa tiếp.',
+          );
+        }
+        final next = backend.asksWhenOccupied ? _nextGuest(b) : null;
+        if (next != null && confirm != true) {
+          return _conflict(
+            'CONFIRMATION_REQUIRED',
+            'Phòng ${room(b.roomId).code} đang có khách của đơn ${next.code}. '
+                'Xác nhận nếu vẫn muốn hoàn tác trả phòng đơn $code.',
+            {'orderCode': next.code, 'roomId': b.roomId},
+          );
+        }
+        _doUndoCheckOut(b, user.username);
+        return null;
+      },
+    );
+  }
+
+  /// Quyền, khoá, đơn, rồi [action]: trả lỗi khi từ chối, null khi đơn đã ở
+  /// trạng thái đích. Kết quả lưu theo khoá là bản đủ, lọc theo quyền lúc trả.
+  _Reply _stay(
+    QaUser user,
+    int code,
+    String command,
+    String permission,
+    QaCall call,
+    Map<String, Object?> payload,
+    _Reply? Function(QaBooking b) action,
+  ) {
+    if (!user.permissions.contains(permission)) return _forbidden;
+    final reply = _runOnce(
+      user,
+      call,
+      'POST /api/orders/$code/$command',
+      payload,
+      () {
+        final b = bookings.where((b) => b.code == code).firstOrNull;
+        if (b == null) {
+          return _error(404, 'NOT_FOUND', 'Không tìm thấy đơn $code.');
+        }
+        return action(b) ?? _Reply(200, _detail(b));
+      },
+    );
+    return reply.status == 200
+        ? _Reply(200, _forCaller(user, (reply.json! as Map).cast()))
+        : reply;
+  }
+
+  _Reply _conflict(String code, String message, Map<String, Object?> details) =>
+      _Reply(409, {'code': code, 'message': message, 'details': details});
+
+  _Reply _invalidStatus(String message) =>
+      _error(409, 'INVALID_STATUS_TRANSITION', message);
+
+  static String _closedLabel(QaBooking b) => switch (b.status) {
+    'COMPLETED' => 'hoàn thành',
+    'NO_SHOW' => 'báo khách không đến',
+    _ => 'huỷ',
+  };
+
+  void _doCheckIn(QaBooking b, String by) {
+    b
+      ..status = 'IN_STAY'
+      ..actualIn = _seconds(wallClock())
+      ..version += 1;
+    _stayed(b, 'check-in', by, 'GUEST_CHECKED_IN', {
+      'actualCheckInAt': qaInstant(b.actualIn!),
     });
+  }
+
+  /// Bản cũ: Dọn trả bắt đầu trễ, khi phòng đã được báo sạch sau giờ trả, thì
+  /// về chờ. Bản mới: khách sau đã vào ở, hoặc phòng đã có khách khác từ lần trả
+  /// bị hoàn tác, thì không đụng phòng; còn lại thì mở lại Dọn trả đã xong.
+  void _doCheckOut(QaBooking b, String by) {
+    final now = wallClock();
+    b
+      ..status = 'COMPLETED'
+      ..actualOut = _seconds(now)
+      ..version += 1;
+    final place = room(b.roomId);
+    final row = taskOf(b.code, 'CHECKOUT');
+    if (!backend.asksWhenOccupied) {
+      final changedAt = place.changedAt;
+      if (row?.status == 'IN_PROGRESS' &&
+          place.status == 'CLEAN' &&
+          changedAt != null &&
+          !changedAt.isBefore(b.checkOut)) {
+        _writeRow(row!, 'PENDING', by);
+      }
+      _setRoom(place, 'DIRTY', by);
+    } else if (_nextGuest(b) == null && !_reusedSinceUndo(b)) {
+      _setRoom(place, 'DIRTY', by);
+      if (row?.status == 'DONE') {
+        if ((row!.scheduledAt ?? b.checkOut).isBefore(qaDayStart(qaDay(now)))) {
+          row.scheduledAt = _seconds(now);
+        }
+        _writeRow(row, 'PENDING', by);
+      }
+    }
+    _stayed(b, 'check-out', by, 'GUEST_CHECKED_OUT', {
+      'actualCheckOutAt': qaInstant(b.actualOut!),
+    });
+  }
+
+  void _doUndoCheckOut(QaBooking b, String by) {
+    b
+      ..undoneOut = b.actualOut
+      ..status = 'IN_STAY'
+      ..actualOut = null
+      ..version += 1;
+    _stayed(b, 'undo-check-out', by, null, const {});
+  }
+
+  /// Ghi lại một lần đổi thật, kèm thông báo [notice] nếu có.
+  void _stayed(
+    QaBooking b,
+    String command,
+    String by,
+    String? notice,
+    Map<String, String> detail,
+  ) {
+    stayWrites.add((code: b.code, command: command, by: by));
+    if (notice == null) return;
+    notifications = [
+      ...notifications,
+      QaNotification(
+        notifications.fold(8000, (m, n) => max(m, n.id)) + 1,
+        notice,
+        occurredAt: wallClock(),
+        facilityId: room(b.roomId).facilityId,
+        orderCode: b.code,
+        roomCode: room(b.roomId).code,
+        actor: 'user:$by',
+        guestName: b.guestName,
+        guestPhone: b.phone,
+        detail: detail,
+      ),
+    ];
+  }
+
+  /// StayService.nextGuest: khách sau đang ở cùng phòng, bỏ đơn kẹt.
+  QaBooking? _nextGuest(QaBooking o) {
+    final stale = wallClock().subtract(_staleStay);
+    final here = [
+      for (final n in bookings)
+        if (n != o &&
+            n.roomId == o.roomId &&
+            n.status == 'IN_STAY' &&
+            !n.unassigned &&
+            n.checkIn.isAfter(o.checkIn) &&
+            n.checkOut.isAfter(stale))
+          n,
+    ]..sort((a, b) => b.checkIn.compareTo(a.checkIn));
+    return here.firstOrNull;
+  }
+
+  /// StayService.roomReusedSinceUndo.
+  bool _reusedSinceUndo(QaBooking o) {
+    final undone = o.undoneOut;
+    return undone != null &&
+        bookings.any(
+          (n) =>
+              n != o &&
+              n.roomId == o.roomId &&
+              const ['IN_STAY', 'COMPLETED'].contains(n.status) &&
+              n.actualIn != null &&
+              !n.actualIn!.isBefore(undone),
+        );
   }
 
   /// PaymentController.content, BillFileService.content: không được xem thì trả
@@ -2591,8 +2963,16 @@ class QaServer extends http.BaseClient {
     return price + extra * QaRoom.extraGuestPrice;
   }
 
+  /// Khách ở lố chưa trả phòng, không kể đơn kẹt.
+  static bool _overstays(QaBooking b, DateTime now) =>
+      b.status == 'IN_STAY' &&
+      !b.unassigned &&
+      !b.checkOut.isAfter(now) &&
+      b.checkOut.isAfter(now.subtract(_staleStay));
+
   /// BookingQueryService.availability.
   List<_FreeRoom> _freeRooms(QaUser user, _Stay stay) {
+    final now = wallClock();
     // Hai khoảng nửa mở [đầu, cuối) có chồng nhau không
     bool overlaps(DateTime start, DateTime end) =>
         start.isBefore(stay.to.add(buffer)) && stay.from.isBefore(end);
@@ -2604,7 +2984,13 @@ class QaServer extends http.BaseClient {
           (b) =>
               b.roomId == r.id &&
               !b._closed &&
-              overlaps(b.checkIn, b.occupiedUntil),
+              (overlaps(b.checkIn, b.occupiedUntil) ||
+                  backend.guardsContacts &&
+                      _overstays(b, now) &&
+                      overlaps(
+                        b.checkIn,
+                        now.add(Duration(minutes: b.bufferMinutes)),
+                      )),
         ) &&
         !locks.any(
           (l) =>
@@ -3605,7 +3991,8 @@ class QaServer extends http.BaseClient {
       if (row == null) continue;
       if (b.status == 'COMPLETED' && _isOpen(row)) {
         _writeRow(row, 'DONE', by);
-      } else if ((b.status == 'NEW' || b.status == 'IN_STAY') &&
+      } else if (!backend.asksWhenOccupied &&
+          (b.status == 'NEW' || b.status == 'IN_STAY') &&
           row.status == 'IN_PROGRESS') {
         _writeRow(row, 'PENDING', by);
       }
@@ -3954,19 +4341,45 @@ class QaServer extends http.BaseClient {
   /// Trần số đơn của ReportLedgerService.debts.
   int debtLimit = 1000;
 
-  /// ReportLedgerService.debts. Không xét booking.view, đúng như máy chủ.
-  _Reply _reportDebts(QaUser user, QaCall call) => _report(
+  /// ReportLedgerService.debts. Trước PR 13 không xét booking.view.
+  _Reply _reportDebts(QaUser user, QaCall call) {
+    final seesOrders =
+        !backend.guardsContacts || user.permissions.contains(permBooking);
+    final q = (call.query['q'] ?? '').trim();
+    final reply = _debts(user, call, seesOrders: seesOrders, q: q);
+    if (reply.status != 200) return reply;
+    if (q.length > 50) return _invalidParam('Từ khoá tìm tối đa 50 ký tự.');
+    return seesOrders || q.isEmpty
+        ? reply
+        : _error(
+            403,
+            'FORBIDDEN',
+            'Bạn không có quyền xem đơn nên không tìm theo mã đơn, tên khách '
+                'được.',
+          );
+  }
+
+  _Reply _debts(
+    QaUser user,
+    QaCall call, {
+    required bool seesOrders,
+    required String q,
+  }) => _report(
     user,
     call,
     money: true,
-    also: const {'dateType'},
+    also: const {'dateType', 'q'},
     then: (r) {
+      bool found(QaBooking b) => RegExp(r'^\d{1,18}$').hasMatch(q)
+          ? '${b.code}'.startsWith(q)
+          : b.guestName.toLowerCase().contains(q.toLowerCase());
       final byCheckIn = call.query['dateType'] == 'CHECK_IN';
       final owing =
           [
             for (final b in bookings)
               if (!b._closed &&
                   b.balance > 0 &&
+                  found(b) &&
                   r.contains(qaDay(byCheckIn ? b.checkIn : b.checkOut)) &&
                   (r.facilityId == null ||
                       room(b.roomId).facilityId == r.facilityId))
@@ -3978,7 +4391,7 @@ class QaServer extends http.BaseClient {
       int paid(QaBooking b) => b._money['paid']! - b._money['refunded']!;
       return {
         'rows': [
-          for (final b in owing.take(debtLimit))
+          for (final b in owing.take(seesOrders ? debtLimit : 0))
             {
               'orderCode': '${b.code}',
               'guestName': b.guestName,
@@ -4004,7 +4417,7 @@ class QaServer extends http.BaseClient {
           'paid': owing.fold(0, (sum, b) => sum + paid(b)),
           'balance': owing.fold(0, (sum, b) => sum + b.balance),
         },
-        'truncated': owing.length > debtLimit,
+        'truncated': seesOrders && owing.length > debtLimit,
       };
     },
   );

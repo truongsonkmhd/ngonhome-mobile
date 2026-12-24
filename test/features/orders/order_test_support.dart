@@ -78,6 +78,14 @@ Map<String, Object?> detailJson(int code) => {
   ],
 };
 
+typedef StayCall = ({
+  String command,
+  String key,
+  int? version,
+  String? reason,
+  bool confirm,
+});
+
 /// Danh sách đơn ở máy chủ giả: chia trang theo vị trí như máy chủ thật.
 class FakeOrderRepository implements OrderRepository {
   FakeOrderRepository([int count = 0])
@@ -138,6 +146,48 @@ class FakeOrderRepository implements OrderRepository {
     bills.add(fileId);
     return onBill(fileId);
   }
+
+  /// Lệnh ghi đã nhận, và việc máy chủ làm với nó.
+  final List<StayCall> stays = [];
+  FutureOr<void> Function(StayCall call)? onStay;
+
+  Future<void> _stay(StayCall call) async {
+    stays.add(call);
+    await onStay?.call(call);
+  }
+
+  @override
+  Future<void> checkIn(int code, {required String idempotencyKey}) => _stay((
+    command: 'check-in',
+    key: idempotencyKey,
+    version: null,
+    reason: null,
+    confirm: false,
+  ));
+
+  @override
+  Future<void> checkOut(int code, {required String idempotencyKey}) => _stay((
+    command: 'check-out',
+    key: idempotencyKey,
+    version: null,
+    reason: null,
+    confirm: false,
+  ));
+
+  @override
+  Future<void> undoCheckOut(
+    int code, {
+    required int version,
+    required String reason,
+    required bool confirm,
+    required String idempotencyKey,
+  }) => _stay((
+    command: 'undo-check-out',
+    key: idempotencyKey,
+    version: version,
+    reason: reason,
+    confirm: confirm,
+  ));
 }
 
 JsonObject _wire(Object json) => JsonObject.of(jsonDecode(jsonEncode(json)));

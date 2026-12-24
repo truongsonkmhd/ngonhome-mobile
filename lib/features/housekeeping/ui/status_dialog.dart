@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/write_dialog.dart';
 import '../data/housekeeping_room.dart';
-import 'write_dialog.dart';
 
 /// Câu báo ngắn sau khi ghi xong.
 String statusResultText(String roomCode, HousekeepingResult result) => switch ((

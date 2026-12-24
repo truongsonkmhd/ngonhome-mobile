@@ -10,7 +10,7 @@ import '../../../core/ui/state_widgets.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../checkout_schedule/data/checkout_schedule_repository.dart';
 import '../../housekeeping/ui/room_board_filter.dart';
-import '../../housekeeping/ui/write_dialog.dart';
+import '../../../core/ui/write_dialog.dart';
 import '../data/app_notification.dart';
 import '../data/notification_repository.dart';
 import 'notification_detail_page.dart';

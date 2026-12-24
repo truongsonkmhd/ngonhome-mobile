@@ -17,6 +17,7 @@ import '../data/order_repository.dart';
 import 'bill_viewer.dart';
 import 'order_widgets.dart';
 import 'orders_controller.dart';
+import 'stay_actions.dart';
 
 /// Mở chi tiết đơn đè lên màn đang xem, nên Back về lại đúng chỗ cũ. Nằm trong
 /// Navigator của màn sau đăng nhập: hết phiên là bị gỡ cùng.
@@ -27,6 +28,7 @@ void openOrderDetail(
   required CheckoutScheduleRepository schedules,
   required int code,
   required DateTime Function() now,
+  OpenRooms? onOpenRooms,
 }) {
   // Chạm đúp chỉ mở một lần
   if (ModalRoute.isCurrentOf(context) == false) return;
@@ -39,13 +41,14 @@ void openOrderDetail(
           schedules: schedules,
           code: code,
           now: now,
+          onOpenRooms: onOpenRooms,
         ),
       ),
     ),
   );
 }
 
-/// Chi tiết đơn, chỉ xem.
+/// Chi tiết đơn, cùng nút nhận phòng, trả phòng, hoàn tác.
 class OrderDetailPage extends StatelessWidget {
   const OrderDetailPage({
     super.key,
@@ -54,6 +57,7 @@ class OrderDetailPage extends StatelessWidget {
     required this.schedules,
     required this.code,
     this.now = DateTime.now,
+    this.onOpenRooms,
   });
 
   final SessionController session;
@@ -61,35 +65,42 @@ class OrderDetailPage extends StatelessWidget {
   final CheckoutScheduleRepository schedules;
   final int code;
   final DateTime Function() now;
+  final OpenRooms? onOpenRooms;
 
   @override
   Widget build(BuildContext context) => AccountScaffold(
     session: session,
     title: 'Đơn $code',
     body: (_, user) => _DetailPanel(
+      session: session,
       repository: repository,
       schedules: schedules,
       user: user,
       code: code,
       now: now,
+      onOpenRooms: onOpenRooms,
     ),
   );
 }
 
 class _DetailPanel extends StatefulWidget {
   const _DetailPanel({
+    required this.session,
     required this.repository,
     required this.schedules,
     required this.user,
     required this.code,
     required this.now,
+    required this.onOpenRooms,
   });
 
+  final SessionController session;
   final OrderRepository repository;
   final CheckoutScheduleRepository schedules;
   final CurrentUser user;
   final int code;
   final DateTime Function() now;
+  final OpenRooms? onOpenRooms;
 
   @override
   State<_DetailPanel> createState() => _DetailPanelState();
@@ -101,6 +112,10 @@ class _DetailPanelState extends State<_DetailPanel>
 
   @override
   OrderDetailController get liveController => _controller;
+
+  /// Chính màn này báo, và đã tự tải lại.
+  @override
+  void onOrderWritten() {}
 
   @override
   void initState() {
@@ -125,7 +140,7 @@ class _DetailPanelState extends State<_DetailPanel>
       repository: widget.repository,
       fetchFacilities: widget.schedules.facilities,
       code: widget.code,
-      access: OrderAccess.of(widget.user.permissions),
+      reloadPermissions: widget.session.reloadPermissions,
       now: widget.now,
     );
     startLive();
@@ -158,6 +173,13 @@ class _DetailPanelState extends State<_DetailPanel>
                   children: _content(c),
                 ),
               ),
+            ),
+            StayActions(
+              controller: c,
+              repository: widget.repository,
+              user: widget.user,
+              now: widget.now,
+              onOpenRooms: widget.onOpenRooms,
             ),
           ],
         ),

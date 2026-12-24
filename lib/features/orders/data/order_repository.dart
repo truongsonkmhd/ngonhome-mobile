@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../core/api/api_client.dart';
+import '../../../core/api/api_error.dart';
 import '../../../core/api/json_read.dart';
 import '../../../core/time/vietnam_time.dart';
 import 'order.dart';
@@ -72,6 +73,23 @@ abstract interface class OrderRepository {
 
   /// Nội dung một ảnh bill.
   Future<Uint8List> bill(String fileId);
+
+  // Ba lệnh ghi. Không trả đơn: gửi lại cùng khoá thì máy chủ trả bản cũ, nên
+  // luôn phải tải lại chi tiết.
+
+  Future<void> checkIn(int code, {required String idempotencyKey});
+
+  Future<void> checkOut(int code, {required String idempotencyKey});
+
+  /// [confirm] chỉ gửi sau khi máy chủ đòi xác nhận: máy chủ cũ không có trường
+  /// này.
+  Future<void> undoCheckOut(
+    int code, {
+    required int version,
+    required String reason,
+    required bool confirm,
+    required String idempotencyKey,
+  });
 }
 
 class HttpOrderRepository implements OrderRepository {
@@ -141,4 +159,44 @@ class HttpOrderRepository implements OrderRepository {
   @override
   Future<Uint8List> bill(String fileId) =>
       _api.getImage('/api/bill-files/${Uri.encodeComponent(fileId)}');
+
+  @override
+  Future<void> checkIn(int code, {required String idempotencyKey}) =>
+      _stay(code, 'check-in', idempotencyKey);
+
+  @override
+  Future<void> checkOut(int code, {required String idempotencyKey}) =>
+      _stay(code, 'check-out', idempotencyKey);
+
+  @override
+  Future<void> undoCheckOut(
+    int code, {
+    required int version,
+    required String reason,
+    required bool confirm,
+    required String idempotencyKey,
+  }) => _stay(code, 'undo-check-out', idempotencyKey, {
+    'version': version,
+    'reason': reason,
+    if (confirm) 'confirm': true,
+  });
+
+  Future<void> _stay(
+    int code,
+    String command,
+    String idempotencyKey, [
+    Map<String, Object>? body,
+  ]) async {
+    final reply = JsonObject.of(
+      await _api.post(
+        '/api/orders/$code/$command',
+        body: body,
+        idempotencyKey: idempotencyKey,
+      ),
+    );
+    // Không phải đơn này thì coi như chưa rõ kết quả
+    if (reply.required<int>('code') != code) {
+      throw const ApiException.badResponse();
+    }
+  }
 }

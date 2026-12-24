@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../../app/theme.dart';
-import '../../../core/api/api_error.dart';
-import '../../../core/api/idempotency_key.dart';
+import '../../app/theme.dart';
+import '../api/api_error.dart';
+import '../api/idempotency_key.dart';
 
 const uncertainWriteText =
     'Chưa rõ máy chủ đã ghi hay chưa. '
@@ -20,6 +20,7 @@ class WriteDialog<T extends Object> extends StatefulWidget {
     required this.submitLabel,
     this.validate,
     this.rejectionText,
+    this.rejectionAction,
     required this.send,
   });
 
@@ -37,6 +38,10 @@ class WriteDialog<T extends Object> extends StatefulWidget {
 
   /// Câu thay cho câu của máy chủ khi lệnh bị từ chối, null thì giữ câu đó.
   final String? Function(ApiException error)? rejectionText;
+
+  /// Nút thêm khi lệnh bị từ chối, bấm là đóng hộp rồi chạy.
+  final ({String label, VoidCallback run})? Function(ApiException error)?
+  rejectionAction;
   final Future<T> Function(String idempotencyKey) send;
 
   @override
@@ -49,6 +54,15 @@ class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
   bool _sending = false;
   bool _canSend = true;
   String? _error;
+  ({String label, VoidCallback run})? _action;
+
+  /// Hộp có thể vừa bị gỡ mà còn trong cây: pop lúc đó là đóng nhầm màn bên
+  /// dưới.
+  void _close([T? result]) {
+    if (ModalRoute.of(context)?.isActive ?? false) {
+      Navigator.of(context).pop(result);
+    }
+  }
 
   Future<void> _send() async {
     if (_sending) return;
@@ -64,7 +78,7 @@ class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException && e.code == 'SESSION_CHANGED') {
-        Navigator.of(context).pop();
+        _close();
         return;
       }
       final (canSend, message) = _outcomeOf(e);
@@ -72,10 +86,13 @@ class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
         _sending = false;
         _canSend = canSend;
         _error = message;
+        _action = !canSend && e is ApiException
+            ? widget.rejectionAction?.call(e)
+            : null;
       });
       return;
     }
-    if (mounted) Navigator.of(context).pop(result);
+    if (mounted) _close(result);
   }
 
   /// Gửi lại được không, và câu hiện ra.
@@ -123,6 +140,14 @@ class _WriteDialogState<T extends Object> extends State<WriteDialog<T>> {
             onPressed: _sending ? null : () => Navigator.of(context).pop(),
             child: Text(error == null ? 'Huỷ' : 'Đóng'),
           ),
+          if (_action case final action?)
+            FilledButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                action.run();
+              },
+              child: Text(action.label),
+            ),
           if (_canSend)
             FilledButton(
               onPressed: _sending ? null : _send,

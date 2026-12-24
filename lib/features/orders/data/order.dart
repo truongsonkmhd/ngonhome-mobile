@@ -319,6 +319,7 @@ typedef NextOrder = ({int code, DateTime checkInAt});
 class OrderDetail {
   const OrderDetail({
     required this.summary,
+    required this.version,
     required this.guestCount,
     this.phone,
     this.roomTypeName,
@@ -340,6 +341,7 @@ class OrderDetail {
     final group = o.optional<Object>('sameBooking');
     return OrderDetail(
       summary: OrderSummary.fromJson(o, access),
+      version: o.required<int>('version'),
       guestCount: o.required<int>('guestCount'),
       phone: access.contact ? o.optional<String>('customerPhone') : null,
       roomTypeName: o.optional<String>('roomTypeName'),
@@ -384,6 +386,9 @@ class OrderDetail {
   );
 
   final OrderSummary summary;
+
+  /// Gửi kèm khi hoàn tác trả phòng.
+  final int version;
   final int guestCount;
 
   /// Null khi khách không có số hoặc người xem thiếu quyền.

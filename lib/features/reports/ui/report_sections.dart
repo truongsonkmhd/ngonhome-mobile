@@ -242,7 +242,7 @@ class _DebtSectionState extends State<DebtSection> {
             title: 'Không có đơn nào còn nợ',
             detail: 'Mọi đơn trả phòng trong kỳ này đều đã thu đủ.',
           )
-        else if (orders == null)
+        else if (orders == null || orders.isEmpty)
           const MutedText('Tài khoản của bạn chưa được xem từng đơn.')
         else ...[
           const ReportHeading('Đơn còn nợ'),

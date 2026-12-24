@@ -10,6 +10,7 @@ import '../data/order.dart';
 import '../data/order_repository.dart';
 import 'order_detail_page.dart';
 import 'order_widgets.dart';
+import 'stay_actions.dart';
 
 /// Màn Đơn quá giờ, tự tải lại mỗi 30 giây.
 class OverduePage extends StatelessWidget {
@@ -20,6 +21,7 @@ class OverduePage extends StatelessWidget {
     required this.schedules,
     required this.memory,
     this.now = DateTime.now,
+    this.onOpenRooms,
     this.onBack,
     this.bottomBar,
   });
@@ -31,6 +33,7 @@ class OverduePage extends StatelessWidget {
   /// Cơ sở đang lọc, dùng chung với Tổng quan và Cảnh báo.
   final OverviewFacilityMemory memory;
   final DateTime Function() now;
+  final OpenRooms? onOpenRooms;
   final VoidCallback? onBack;
   final Widget? bottomBar;
 
@@ -66,8 +69,8 @@ class OverduePage extends StatelessWidget {
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: MutedText(
-                  'Chỉ hiện ${OverdueOrders.limit} đơn có giờ trả sớm nhất, có '
-                  'thể còn đơn khác. Hãy lọc theo cơ sở.',
+                  'Danh sách bị giới hạn nên có thể còn đơn khác. '
+                  'Hãy lọc theo cơ sở.',
                 ),
               ),
             for (final (title, orders) in [
@@ -102,6 +105,7 @@ class OverduePage extends StatelessWidget {
                       schedules: schedules,
                       code: order.code,
                       now: now,
+                      onOpenRooms: onOpenRooms,
                     ),
                   ),
             ],

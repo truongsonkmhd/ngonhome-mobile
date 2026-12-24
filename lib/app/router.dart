@@ -46,12 +46,9 @@ abstract final class AppRoutes {
       '${ofTab(tab)}?$_from=${ofTab(origin).substring(1)}';
   static const _from = 'tu';
 
-  /// Các màn mở được màn khác.
-  static const _origins = [AppTab.overview, AppTab.notifications];
-
   static AppTab? originOf(Uri uri) {
     final path = '/${uri.queryParameters[_from]}';
-    return _origins.where((tab) => ofTab(tab) == path).firstOrNull;
+    return AppTab.values.where((tab) => ofTab(tab) == path).firstOrNull;
   }
 
   static String ofTab(AppTab tab) => switch (tab) {
@@ -200,19 +197,8 @@ class _TabRoute extends StatelessWidget {
         final tabs = tabsFor(permissions);
         final isTab = tabs.contains(tab);
         void open(AppTab tab) => context.go(AppRoutes.ofTab(tab));
-        void openOrder(BuildContext context, int code) => openOrderDetail(
-          context,
-          session: session,
-          repository: dependencies.orders,
-          schedules: dependencies.checkoutSchedules,
-          code: code,
-          now: DateTime.now,
-        );
-        // Như web: mở đúng danh sách phòng, cùng cơ sở. Danh sách phòng còn
-        // cần quyền xem lịch out
-        final openRooms =
-            screensFor(permissions).contains(AppTab.housekeeping) &&
-                permissions.contains('checkout_schedule.view_short')
+        // Như web: mở đúng danh sách phòng, cùng cơ sở
+        final openRooms = canOpenRooms(permissions)
             ? (RoomChip chip, int? facilityId) {
                 final user = session.user;
                 if (user == null) return;
@@ -223,6 +209,15 @@ class _TabRoute extends StatelessWidget {
                 context.go(AppRoutes.from(tab, AppTab.housekeeping));
               }
             : null;
+        void openOrder(BuildContext context, int code) => openOrderDetail(
+          context,
+          session: session,
+          repository: dependencies.orders,
+          schedules: dependencies.checkoutSchedules,
+          code: code,
+          now: DateTime.now,
+          onOpenRooms: openRooms,
+        );
         final origin = this.origin;
         final onBack =
             origin != null &&
@@ -271,6 +266,7 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.orders,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.orderFilterMemory,
+            onOpenRooms: openRooms,
             onBack: onBack,
             bottomBar: bottomBar,
           ),
@@ -336,6 +332,7 @@ class _TabRoute extends StatelessWidget {
             repository: dependencies.orders,
             schedules: dependencies.checkoutSchedules,
             memory: dependencies.overviewFacilityMemory,
+            onOpenRooms: openRooms,
             onBack: onBack,
             bottomBar: bottomBar,
           ),

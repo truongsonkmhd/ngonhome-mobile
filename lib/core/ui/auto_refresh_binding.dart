@@ -2,8 +2,16 @@ import 'package:flutter/widgets.dart';
 
 import '../auto_refresh_controller.dart';
 
+/// Báo cho các màn đang mở rằng vừa có lệnh ghi đổi đơn, phòng.
+class OrderWrites extends ChangeNotifier {
+  void changed() => notifyListeners();
+}
+
+final orderWrites = OrderWrites();
+
 /// Nối [AutoRefreshController] của một màn với vòng đời app: chỉ tự tải khi app
-/// ở trước mặt, bị che hẳn rồi trở lại thì tải ngay.
+/// ở trước mặt, bị che hẳn rồi trở lại thì tải ngay. Màn nằm
+/// dưới chi tiết đơn cũng tải lại khi đơn vừa bị ghi.
 mixin AutoRefreshBinding<W extends StatefulWidget>
     on State<W>, WidgetsBindingObserver {
   /// Null khi người xem không có quyền.
@@ -16,7 +24,11 @@ mixin AutoRefreshBinding<W extends StatefulWidget>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    orderWrites.addListener(onOrderWritten);
   }
+
+  @protected
+  void onOrderWritten() => liveController?.loadNow();
 
   /// Gọi sau khi tạo controller mới.
   void startLive() {
@@ -52,6 +64,7 @@ mixin AutoRefreshBinding<W extends StatefulWidget>
 
   @override
   void dispose() {
+    orderWrites.removeListener(onOrderWritten);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

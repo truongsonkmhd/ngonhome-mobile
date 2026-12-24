@@ -484,7 +484,7 @@ void main() {
         'notCheckedIn': [for (var i = 10; i < 308; i++) summaryJson(i)],
       };
       await openOverdue(tester);
-      expect(find.textContaining('Chỉ hiện 300 đơn'), findsOneWidget);
+      expect(find.textContaining('Danh sách bị giới hạn'), findsOneWidget);
     });
   });
 

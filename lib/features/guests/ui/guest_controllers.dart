@@ -102,8 +102,8 @@ class GuestsController extends PagedController<GuestFilter, OrderSummary> {
 /// Đọc lại quyền của người đang dùng từ máy chủ.
 typedef ReloadPermissions = Future<Set<String>> Function();
 
-/// Máy chủ chỉ đòi `booking.view` nên không trả 403 khi `guest.contact_view` bị
-/// rút: app phải hỏi lại quyền trước mỗi lần đọc danh bạ. Không hỏi được thì
+/// Máy chủ bản cũ chỉ đòi `booking.view` nên không trả 403 khi
+/// `guest.contact_view` bị rút: app phải hỏi lại quyền trước mỗi lần đọc danh bạ. Không hỏi được thì
 /// cũng không đọc.
 Future<Set<String>> _requireCustomerAccess(ReloadPermissions reload) async {
   final permissions = await reload();

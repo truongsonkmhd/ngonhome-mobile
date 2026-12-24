@@ -72,6 +72,11 @@ List<AppTab> screensFor(Set<String> permissions) => [
   if (canViewNotifications(permissions)) AppTab.notifications,
 ];
 
+/// Mở được danh sách phòng ở Dọn phòng, phần này còn cần quyền xem lịch out.
+bool canOpenRooms(Set<String> permissions) =>
+    screensFor(permissions).contains(AppTab.housekeeping) &&
+    permissions.contains('checkout_schedule.view_short');
+
 /// Màn 360 dp chữ to chỉ đủ chỗ cho bốn thẻ.
 const _maxTabs = 4;
 

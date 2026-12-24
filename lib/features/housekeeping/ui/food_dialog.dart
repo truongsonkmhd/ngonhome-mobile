@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/ui/write_dialog.dart';
 import '../data/food.dart';
-import 'write_dialog.dart';
 
 const _maxQuantity = 99;
 

@@ -624,10 +624,11 @@ void main() {
       server.users.first.permissions.remove(permBooking);
       _reopen(app);
       await app.settle();
-      expect(app.allText, isNot(contains('Mẫu Một')));
+      // Đọc lại quyền thấy mất thì rời hẳn về màn còn được xem
+      expect(roomsBar, findsOneWidget);
+      expect(_detailBar, findsNothing);
+      expect(app.allText, isNot(contains('Nguyễn')));
       expect(app.allText, isNot(contains('0900')));
-      await _back(app);
-      expect(_codes(tester), isEmpty);
     });
 
     for (final (name, permissions) in [
@@ -986,7 +987,8 @@ void main() {
       expect(find.textContaining('Chưa cập nhật được'), findsNothing);
       expect(find.text('Hoàn thành'), findsWidgets);
       await tester.pump(const Duration(minutes: 5));
-      expect(server.orderDetails, hasLength(3));
+      // Lần mất mạng dừng ở bước đọc lại quyền, chưa hỏi tới đơn
+      expect(server.orderDetails, hasLength(2));
     });
   });
 
@@ -1323,7 +1325,7 @@ void main() {
             ),
         ];
       await _open(tester, server, label: 'Đơn quá giờ');
-      expect(find.textContaining('Chỉ hiện 300 đơn'), findsOneWidget);
+      expect(find.textContaining('Danh sách bị giới hạn'), findsOneWidget);
       expect(find.text('Quá giờ trả, đã thu đủ (300)'), findsOneWidget);
     });
   });

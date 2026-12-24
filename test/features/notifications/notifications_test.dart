@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ngonhome_mobile/core/api/api_error.dart';
 import 'package:ngonhome_mobile/core/ui/state_widgets.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_board_filter.dart';
-import 'package:ngonhome_mobile/features/housekeeping/ui/write_dialog.dart';
+import 'package:ngonhome_mobile/core/ui/write_dialog.dart';
 import 'package:ngonhome_mobile/features/notifications/data/app_notification.dart';
 import 'package:ngonhome_mobile/features/notifications/data/notification_repository.dart';
 import 'package:ngonhome_mobile/features/notifications/ui/notifications_controller.dart';

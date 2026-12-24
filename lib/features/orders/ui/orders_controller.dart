@@ -1,3 +1,4 @@
+import '../../../core/api/api_error.dart';
 import '../../../core/auto_refresh_controller.dart';
 import '../../../core/paged_controller.dart';
 import '../../../core/time/vietnam_time.dart';
@@ -78,17 +79,34 @@ class OrderDetailController extends AutoRefreshController<int, OrderDetail> {
     required this._repository,
     required this._fetchFacilities,
     required this._code,
-    required this._access,
+    required this._reloadPermissions,
     super.now = DateTime.now,
   });
 
   final OrderRepository _repository;
   final Future<List<Facility>> Function() _fetchFacilities;
   final int _code;
-  final OrderAccess _access;
+  final Future<Set<String>> Function() _reloadPermissions;
 
   OrderDetail? _detail;
   OrderDetail? get detail => _detail;
+
+  /// Quyền đọc được ở lần tải sau cùng.
+  Set<String> _permissions = const {};
+  Set<String> get permissions => _permissions;
+
+  /// Tải mới, bỏ lần đang chạy. Null khi không lấy được bản mới.
+  Future<OrderDetail?> reload() async {
+    final before = _detail;
+    await load();
+    while (loading && !disposed) {
+      await refresh();
+    }
+    final detail = _detail;
+    return disposed || staleSince != null || identical(detail, before)
+        ? null
+        : detail;
+  }
 
   @override
   bool get polls => false;
@@ -103,7 +121,16 @@ class OrderDetailController extends AutoRefreshController<int, OrderDetail> {
   int resolveQuery() => _code;
 
   @override
-  Future<OrderDetail> fetch(int query) => _repository.detail(query, _access);
+  Future<OrderDetail> fetch(int query) async {
+    final started = sequence;
+    // Quyền bị rút thì màn thay controller này và đóng hộp đang mở
+    final permissions = await _reloadPermissions();
+    if (disposed || started != sequence) {
+      throw const ApiException.sessionChanged();
+    }
+    _permissions = permissions;
+    return _repository.detail(query, OrderAccess.of(permissions));
+  }
 
   @override
   Future<List<Facility>> fetchFacilities() => _fetchFacilities();

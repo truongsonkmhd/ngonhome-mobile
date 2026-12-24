@@ -20,7 +20,9 @@ abstract class AutoRefreshController<Q, T extends Object>
   Q? _query;
   DateTime? _loadedAt;
   Object? _error;
-  bool _refreshFailed = false;
+
+  /// Lỗi của lần tải lại sau cùng khi vẫn còn dữ liệu cũ.
+  Object? _refreshError;
   List<Facility>? _facilities;
   bool _facilitiesLoading = false;
 
@@ -92,13 +94,16 @@ abstract class AutoRefreshController<Q, T extends Object>
   DateTime? get loadedAt => _loadedAt;
 
   /// Như [loadedAt], chỉ khác null khi lần tải lại sau đó bị lỗi.
-  DateTime? get staleSince => _refreshFailed ? _loadedAt : null;
+  DateTime? get staleSince => _refreshError == null ? null : _loadedAt;
 
   /// Câu lỗi khi không có gì để hiện.
-  String? get error {
-    final error = _error;
-    return error == null ? null : errorMessage(error);
-  }
+  String? get error => _textOf(_error);
+
+  /// Câu lỗi của lần tải sau cùng, dù còn dữ liệu cũ hay không.
+  String? get lastError => _textOf(_error ?? _refreshError);
+
+  static String? _textOf(Object? error) =>
+      error == null ? null : errorMessage(error);
 
   List<Facility> get activeFacilities => [
     for (final f in _facilities ?? const <Facility>[])
@@ -159,7 +164,7 @@ abstract class AutoRefreshController<Q, T extends Object>
   void _forget() {
     clearData();
     _loadedAt = null;
-    _refreshFailed = false;
+    _refreshError = null;
   }
 
   void _restartTimer() {
@@ -204,11 +209,11 @@ abstract class AutoRefreshController<Q, T extends Object>
       setData(query, result);
       _loadedAt = _now();
       _error = null;
-      _refreshFailed = false;
+      _refreshError = null;
     } else if (failure is ApiException && failure.code == 'SESSION_CHANGED') {
       // Phiên đã đổi, router sẽ chuyển màn
     } else if (hasData && !(failure is ApiException && failure.status == 403)) {
-      _refreshFailed = true;
+      _refreshError = failure;
     } else {
       // 403 khi tải lại: quyền vừa bị rút, không giữ dữ liệu trên màn
       _forget();

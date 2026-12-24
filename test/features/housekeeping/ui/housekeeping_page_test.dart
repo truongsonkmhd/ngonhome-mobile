@@ -13,7 +13,7 @@ import 'package:ngonhome_mobile/features/housekeeping/data/housekeeping_room.dar
 import 'package:ngonhome_mobile/features/housekeeping/ui/housekeeping_page.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_board_filter.dart';
 import 'package:ngonhome_mobile/features/housekeeping/ui/room_card.dart';
-import 'package:ngonhome_mobile/features/housekeeping/ui/write_dialog.dart';
+import 'package:ngonhome_mobile/core/ui/write_dialog.dart';
 
 import '../../../core/support/fake_server.dart';
 import '../../auth/ui/ui_test_support.dart';

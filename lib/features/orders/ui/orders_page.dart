@@ -16,6 +16,7 @@ import '../data/order_repository.dart';
 import 'order_detail_page.dart';
 import 'order_widgets.dart';
 import 'orders_controller.dart';
+import 'stay_actions.dart';
 
 /// Màn Đặt phòng: tìm và xem đơn.
 class OrdersPage extends StatelessWidget {
@@ -26,6 +27,7 @@ class OrdersPage extends StatelessWidget {
     required this.schedules,
     required this.memory,
     this.now = DateTime.now,
+    this.onOpenRooms,
     this.onBack,
     this.bottomBar,
   });
@@ -37,6 +39,7 @@ class OrdersPage extends StatelessWidget {
   final CheckoutScheduleRepository schedules;
   final OrderFilterMemory memory;
   final DateTime Function() now;
+  final OpenRooms? onOpenRooms;
   final VoidCallback? onBack;
   final Widget? bottomBar;
 
@@ -60,6 +63,7 @@ class OrdersPage extends StatelessWidget {
               schedules: schedules,
               code: code,
               now: now,
+              onOpenRooms: onOpenRooms,
             ),
           )
         : const NotAllowedMessage(

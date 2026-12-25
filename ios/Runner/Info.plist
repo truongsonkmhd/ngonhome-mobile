@@ -30,6 +30,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Để chụp ảnh bill chuyển khoản và gắn vào khoản thu của đơn.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Để bạn chọn ảnh bill chuyển khoản gắn vào khoản thu của đơn.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

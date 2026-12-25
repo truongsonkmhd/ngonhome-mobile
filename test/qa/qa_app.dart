@@ -9,6 +9,7 @@ import 'package:ngonhome_mobile/app/feature_switches.dart';
 import 'package:ngonhome_mobile/core/session/token_store.dart';
 import 'package:ngonhome_mobile/features/payments/data/pending_payment_store.dart';
 
+import '../features/payments/bill_test_support.dart' show FakeBillPicker;
 import 'qa_server.dart';
 
 /// Kho bảo mật giả: có độ trễ như kho thật, sống qua các lần mở app.
@@ -82,13 +83,16 @@ class QaApp {
     QaTokenStore? store,
     bool takePayment = takePaymentEnabled,
     QaPendingPayments? pending,
-  ]) : store = store ?? QaTokenStore() {
+    FakeBillPicker? picker,
+  ]) : store = store ?? QaTokenStore(),
+       picker = picker ?? FakeBillPicker() {
     dependencies = AppDependencies(
       apiBaseUrl: Uri.parse('https://qa.example.test'),
       httpClient: server,
       tokenStore: this.store,
       takePayment: takePayment,
       pendingPayments: pending?.open(),
+      billPicker: this.picker,
     );
     addTearDown(dependencies.dispose);
   }
@@ -102,6 +106,7 @@ class QaApp {
     Finder? landing,
     bool takePayment = takePaymentEnabled,
     QaPendingPayments? pending,
+    FakeBillPicker? picker,
   }) async {
     final token = server.issueRefreshFor(user ?? server.users.first);
     final app = QaApp(
@@ -110,6 +115,7 @@ class QaApp {
       QaTokenStore(token),
       takePayment,
       pending,
+      picker,
     );
     await app.open();
     expect(landing ?? scheduleBar, findsOneWidget);
@@ -119,6 +125,9 @@ class QaApp {
   final WidgetTester tester;
   final QaServer server;
   final QaTokenStore store;
+
+  /// Không truyền thì là bộ chọn giả không có ảnh nào.
+  final FakeBillPicker picker;
   late final AppDependencies dependencies;
 
   Future<void> open() async {

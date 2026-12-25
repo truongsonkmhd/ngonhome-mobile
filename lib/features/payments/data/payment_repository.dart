@@ -41,6 +41,9 @@ typedef NewPayment = ({
 
   /// Vì sao vẫn ghi khi máy chủ nghi trùng.
   String? duplicateReason,
+
+  /// Ảnh đã tải lên, theo thứ tự đã chọn.
+  List<String> billFileIds,
 });
 
 abstract interface class PaymentRepository {
@@ -100,6 +103,7 @@ class HttpPaymentRepository implements PaymentRepository {
       'bankTransactionRef': ?payment.bankRef,
       'note': ?payment.note,
       'duplicateConfirmedReason': ?payment.duplicateReason,
+      if (payment.billFileIds.isNotEmpty) 'billFileIds': payment.billFileIds,
     },
   );
 }

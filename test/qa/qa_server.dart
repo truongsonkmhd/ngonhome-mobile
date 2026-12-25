@@ -16,8 +16,10 @@
 // ServiceLineService, StayController.addLines, deleteLine (thêm, xoá dịch vụ;
 // không dựng lệnh Thêm giờ, dòng phí thêm giờ đặt sẵn ở đơn), và
 // PaymentMethodService.list, PaymentController.create, PaymentService,
-// PaymentLedger.record (ghi một khoản thu, không dựng gắn ảnh bill).
-// Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
+// PaymentLedger.record (ghi một khoản thu), và BillFileService.upload,
+// UploadRateLimiter, BillImageType, BillOrphanMarker (tải ảnh bill).
+// Không dùng lại đồ giả của các test khác, trừ hàm bóc multipart.
+// [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
 // thật (giá là số đặt sẵn ở phòng), luật riêng của đơn nhập GoHost ở cảnh báo.
@@ -27,8 +29,11 @@ import 'dart:convert';
 import 'dart:math' show max;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+
+import '../features/payments/bill_test_support.dart' show readUpload;
 
 const permShort = 'checkout_schedule.view_short';
 const permFull = 'checkout_schedule.view_full';
@@ -537,11 +542,22 @@ class QaLine {
 
 /// Một dòng bill_file kèm nội dung.
 class QaBill {
-  const QaBill(this.bytes, {this.attached = true, this.uploadedBy = 1});
+  QaBill(
+    this.bytes, {
+    this.attached = true,
+    this.uploadedBy = 1,
+    this.uploadedAt,
+  });
 
   final Uint8List bytes;
 
-  /// Đã từng gắn vào một khoản thu.
+  /// Null là giờ ghi chung của máy chủ giả.
+  final DateTime? uploadedAt;
+
+  /// Cột orphaned_at khác null: quá 24 giờ chưa gắn vào khoản nào.
+  bool orphaned = false;
+
+  /// Đã từng gắn vào một khoản thu không dựng trong sổ của đơn nào.
   final bool attached;
   final int uploadedBy;
 }
@@ -812,6 +828,7 @@ class QaCall {
     this.body, {
     this.raw = '',
     this.key,
+    this.file,
     Map<String, List<String>>? queryAll,
   }) : queryAll =
            queryAll ??
@@ -833,6 +850,9 @@ class QaCall {
 
   /// Tiêu đề Idempotency-Key.
   final String? key;
+
+  /// Phần `file` của thân multipart và Content-Type app khai cho nó.
+  final ({Uint8List bytes, String type})? file;
 
   /// null: máy chủ chưa xử lý hoặc yêu cầu không tới nơi.
   int? status;
@@ -860,10 +880,10 @@ class _Access {
 
 class _Reply {
   _Reply(this.status, [this.json, this.headers = const {}]) : image = null;
-  _Reply.image(Uint8List this.image)
+  _Reply.image(Uint8List this.image, [String type = 'image/png'])
     : status = 200,
       json = null,
-      headers = const {'content-type': 'image/png'};
+      headers = {'content-type': type};
 
   final int status;
   final Object? json;
@@ -938,8 +958,32 @@ class QaServer extends http.BaseClient {
   /// Máy chủ lỡ cho tải ảnh bill khi thiếu payment.create.
   bool leakBill = false;
 
-  /// Tệp ảnh bill theo mã.
+  /// Tệp ảnh bill theo mã. Ảnh tải lên có mã dạng UUID.
   final Map<String, QaBill> bills = {};
+
+  /// Giờ các lần tải ảnh còn trong cửa sổ 60 giây, theo tên người dùng.
+  final Map<String, List<DateTime>> _uploadHits = {};
+
+  /// Đồng hồ của bộ giới hạn tải ảnh; mặc định tiến theo pump. Test không có
+  /// màn thì phải đặt.
+  DateTime Function()? uploadClock;
+
+  /// BillOrphanMarker.markOrphans, lúc [now]: đánh dấu ảnh tải quá 24 giờ mà
+  /// chưa từng gắn vào khoản nào.
+  int markOrphanBills(DateTime now) {
+    final before = now.subtract(const Duration(hours: 24));
+    var marked = 0;
+    for (final MapEntry(key: id, value: bill) in bills.entries) {
+      if (bill.orphaned ||
+          !(bill.uploadedAt ?? _recorded).isBefore(before) ||
+          _everAttached(id)) {
+        continue;
+      }
+      bill.orphaned = true;
+      marked++;
+    }
+    return marked;
+  }
 
   /// Đơn mà sổ và dòng dịch vụ được ghi vào lúc này.
   static final _recorded = DateTime.utc(2026, 12, 22, 7, 5);
@@ -1140,6 +1184,7 @@ class QaServer extends http.BaseClient {
   );
   Iterable<QaCall> get billCalls =>
       calls.where((c) => c.path.startsWith('/api/bill-files/'));
+  Iterable<QaCall> get uploadCalls => to('/api/bill-files');
   Iterable<QaCall> get suggests => to('/api/room-suggestions');
   Iterable<QaCall> get quotes => to('/api/quote-message');
   Iterable<QaCall> get photoCalls =>
@@ -1172,6 +1217,7 @@ class QaServer extends http.BaseClient {
     Map<String, String> query = const {},
     Map<String, Object?> body = const {},
     String? key,
+    Uint8List? file,
   }) {
     final reply = _business(
       user,
@@ -1182,6 +1228,7 @@ class QaServer extends http.BaseClient {
         null,
         body,
         key: key ?? 'may-khac-${++_others}',
+        file: file == null ? null : (bytes: file, type: 'image/jpeg'),
       ),
     );
     return (reply.status, reply.json);
@@ -1303,7 +1350,18 @@ class QaServer extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final raw = utf8.decode(await request.finalize().toBytes());
+    final bytesIn = await request.finalize().toBytes();
+    final multipart = (request.headers['Content-Type'] ?? '').startsWith(
+      'multipart/form-data',
+    );
+    final file = multipart
+        ? readUpload(
+            http.Request(request.method, request.url)
+              ..headers.addAll(request.headers)
+              ..bodyBytes = bytesIn,
+          )
+        : null;
+    final raw = multipart ? latin1.decode(bytesIn) : utf8.decode(bytesIn);
     final auth = request.headers.entries
         .where((h) => h.key.toLowerCase() == 'authorization')
         .map((h) => h.value)
@@ -1313,8 +1371,11 @@ class QaServer extends http.BaseClient {
       request.url.path,
       request.url.queryParameters,
       auth?.replaceFirst('Bearer ', ''),
-      raw.isEmpty ? const {} : (jsonDecode(raw) as Map<String, Object?>),
+      raw.isEmpty || multipart
+          ? const {}
+          : (jsonDecode(raw) as Map<String, Object?>),
       raw: raw,
+      file: file,
       queryAll: request.url.queryParametersAll,
       key: request.headers.entries
           .where((h) => h.key.toLowerCase() == 'idempotency-key')
@@ -1475,6 +1536,8 @@ class QaServer extends http.BaseClient {
         });
       case 'POST /api/orders':
         return _createOrder(user, call);
+      case 'POST /api/bill-files':
+        return _uploadBill(user, call);
     }
     const photoPath = '/api/room-photos/';
     if (call.method == 'GET' && call.path.startsWith(photoPath)) {
@@ -2859,9 +2922,18 @@ class QaServer extends http.BaseClient {
     'bankTransactionRef': p.bankRef,
     'reversesPaymentId': p.reversesId,
     'reversed': b.payments.any((r) => r.reversesId == p.id),
-    'billFileIds': p.billIds,
-    'missingBill': p.kind == 'PAYMENT' && p.transfer && p.billIds.isEmpty,
+    'billFileIds': _billsOf(b, p),
+    'missingBill': p.kind == 'PAYMENT' && p.transfer && _billsOf(b, p).isEmpty,
   };
+
+  /// payment_bill còn gắn: đảo khoản là gỡ ảnh.
+  static List<String> _billsOf(QaBooking b, QaPayment p) =>
+      b.payments.any((r) => r.reversesId == p.id) ? const [] : p.billIds;
+
+  static final _uuid = RegExp(
+    r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
 
   /// PaymentController.create: thân hợp lệ, rồi quyền, rồi khoá, rồi đơn.
   _Reply _pay(QaUser user, int code, QaCall call) {
@@ -2882,20 +2954,32 @@ class QaServer extends http.BaseClient {
     if (texts.keys.any((k) => body[k] != null && body[k] is! String)) {
       return _badRequest;
     }
-    if (body['receivedAt'] != null || body['billFileIds'] != null) {
-      throw UnimplementedError('QaServer chưa dựng: giờ nhận, ảnh bill');
+    if (body['receivedAt'] != null) {
+      throw UnimplementedError('QaServer chưa dựng: giờ nhận');
+    }
+    final sentBills = body['billFileIds'];
+    if (sentBills is! List? ||
+        (sentBills ?? const []).any(
+          (id) => id != null && (id is! String || !_uuid.hasMatch(id)),
+        )) {
+      return _badRequest;
     }
     if (amount is! int ||
         amount < 1 ||
         amount > 10000000000 ||
         methodId is! int ||
         methodId < 1 ||
+        (sentBills?.length ?? 0) > 10 ||
+        (sentBills?.contains(null) ?? false) ||
         texts.entries.any(
           (e) => ((body[e.key] as String?)?.length ?? 0) > e.value,
         )) {
       return _badBody;
     }
     if (!user.permissions.contains(permPay)) return _forbidden;
+    final billIds = sentBills
+        ?.map((id) => (id! as String).toLowerCase())
+        .toList();
     final reply = _runOnce(
       user,
       call,
@@ -2905,7 +2989,7 @@ class QaServer extends http.BaseClient {
         'amount': amount,
         'paymentMethodId': methodId,
         'receivedAt': null,
-        'billFileIds': null,
+        'billFileIds': billIds,
         for (final k in texts.keys) k: body[k],
       },
       () => _doPay(
@@ -2916,6 +3000,7 @@ class QaServer extends http.BaseClient {
         bankRef: _blankToNull(body['bankTransactionRef'] as String?),
         note: _blankToNull(body['note'] as String?),
         reason: _blankToNull(body['duplicateConfirmedReason'] as String?),
+        billIds: {...?billIds},
       ),
     );
     if (reply.status != 200) return reply;
@@ -2937,6 +3022,7 @@ class QaServer extends http.BaseClient {
     required String? bankRef,
     required String? note,
     required String? reason,
+    required Set<String> billIds,
   }) {
     final b = bookings.where((b) => b.code == code).firstOrNull;
     if (b == null) {
@@ -3008,10 +3094,15 @@ class QaServer extends http.BaseClient {
         );
       }
     }
+    for (final id in billIds) {
+      final refusal = _requireAttachable(id);
+      if (refusal != null) return refusal;
+    }
     final by = 'user:${user.username}';
     final payment = QaPayment(
       _nextPaymentId,
       amount,
+      billIds: [...billIds],
       transfer: method.kind == 'BANK_TRANSFER',
       method: method.id,
       methodName: method.name,
@@ -3050,6 +3141,143 @@ class QaServer extends http.BaseClient {
     return _Reply(200, {
       'payments': [_paymentJson(b, payment)],
       'balance': b._money,
+    });
+  }
+
+  // ------------------------------------------------ Ảnh bill
+
+  /// Khoản đang giữ ảnh [id]: chỉ một, chưa bị đảo.
+  (QaBooking, QaPayment)? _holderOf(String id) {
+    for (final b in bookings) {
+      for (final p in b.payments) {
+        if (_billsOf(b, p).contains(id)) return (b, p);
+      }
+    }
+    return null;
+  }
+
+  bool _everAttached(String id) =>
+      bills[id]!.attached ||
+      bookings.any((b) => b.payments.any((p) => p.billIds.contains(id)));
+
+  /// PaymentLedger.requireAttachable. Không dựng khoá API.
+  _Reply? _requireAttachable(String id) {
+    final bill = bills[id];
+    if (bill == null) {
+      return _error(404, 'NOT_FOUND', 'Không tìm thấy ảnh bill $id.');
+    }
+    if (bill.orphaned) {
+      return _error(
+        422,
+        'INVALID',
+        'Ảnh bill $id tải lên quá 24 giờ chưa gắn vào khoản nào; hãy tải lại '
+            'ảnh.',
+      );
+    }
+    if (_holderOf(id) case (final b, final p)) {
+      return _conflict(
+        'BILL_ALREADY_ATTACHED',
+        'Ảnh bill này đã gắn vào khoản ${p.id} của đơn ${b.code}.',
+        {'orderCode': b.code, 'paymentId': p.id, 'billFileId': id},
+      );
+    }
+    return null;
+  }
+
+  static const _maxBillBytes = 10 * 1024 * 1024;
+
+  /// BillImageType.sniff.
+  static String? _billTypeOf(Uint8List b) {
+    bool at(int from, List<int> sign) =>
+        b.length >= from + sign.length &&
+        listEquals(b.sublist(from, from + sign.length), sign);
+    if (at(0, [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+    if (at(0, [0x89, ...'PNG'.codeUnits, 0x0D, 0x0A, 0x1A, 0x0A])) {
+      return 'image/png';
+    }
+    if (at(0, 'RIFF'.codeUnits) && at(8, 'WEBP'.codeUnits)) return 'image/webp';
+    return null;
+  }
+
+  /// PaymentController.upload rồi BillFileService.upload. Quá cỡ thì bộ đọc
+  /// multipart chặn trước cả quyền; lần bị từ chối vì kiểu vẫn tính vào giới
+  /// hạn. Kiểu app khai không được xét.
+  _Reply _uploadBill(QaUser user, QaCall call) {
+    final bytes = call.file?.bytes;
+    if ((bytes?.length ?? 0) > _maxBillBytes) {
+      return _error(
+        413,
+        'BILL_TOO_LARGE',
+        'Ảnh quá 10MB, hãy chụp lại hoặc giảm kích thước.',
+      );
+    }
+    if (!user.permissions.contains(permPay)) return _forbidden;
+    if (bytes == null || bytes.isEmpty) {
+      return _error(
+        400,
+        'VALIDATION_FAILED',
+        'Chưa chọn ảnh bill (phần "file").',
+      );
+    }
+    final now = (uploadClock ?? () => _now)();
+    const window = Duration(seconds: 60);
+    final hits = _uploadHits.putIfAbsent(user.username, () => [])
+      ..removeWhere((at) => !at.isAfter(now.subtract(window)));
+    if (hits.length >= 30) {
+      final left = hits.first.add(window).difference(now).inMilliseconds;
+      final wait = max(1, (left + 999) ~/ 1000);
+      return _Reply(
+        429,
+        {
+          'code': 'TOO_MANY_REQUESTS',
+          'message': 'Bạn tải ảnh quá nhanh, hãy thử lại sau $wait giây.',
+          'details': {'retryAfterSeconds': wait},
+        },
+        {'retry-after': '$wait'},
+      );
+    }
+    hits.add(now);
+    final type = _billTypeOf(bytes);
+    if (type == null) {
+      return _error(
+        415,
+        'BILL_TYPE_NOT_ALLOWED',
+        'Chỉ nhận ảnh JPEG, PNG hoặc WebP.',
+      );
+    }
+    var id = bills.entries
+        .where((e) => listEquals(e.value.bytes, bytes))
+        .firstOrNull
+        ?.key;
+    final created = id == null;
+    if (id == null) {
+      id = '0b111000-0000-4000-8000-${'${bills.length + 1}'.padLeft(12, '0')}';
+      bills[id] = QaBill(
+        bytes,
+        attached: false,
+        uploadedBy: user.id,
+        uploadedAt: _seconds(wallClock()),
+      );
+    }
+    final bill = bills[id]!..orphaned = false;
+    final holder = _holderOf(id);
+    return _Reply(created ? 201 : 200, {
+      'id': id,
+      // Không băm thật: app không đọc trường này
+      'sha256': 'bam-gia-$id',
+      'contentType': type,
+      'sizeBytes': bytes.length,
+      'uploadedAt': qaInstant(bill.uploadedAt ?? _recorded),
+      'uploadedBy':
+          'user:${users.where((u) => u.id == bill.uploadedBy).firstOrNull?.username}',
+      'attachedTo': holder == null
+          ? null
+          : {
+              'orderCode': holder.$1.code,
+              'paymentId': holder.$2.id,
+              'recordedBy': holder.$2.recordedBy,
+              'recordedAt': qaInstant(holder.$2.recordedAt ?? _recorded),
+            },
     });
   }
 
@@ -4438,12 +4666,12 @@ class QaServer extends http.BaseClient {
     if (!leakBill && !user.permissions.contains(permPay)) return _forbidden;
     final bill = bills[Uri.decodeComponent(rawId)];
     if (bill == null ||
-        !(bill.attached
+        !(_everAttached(rawId)
             ? user.permissions.contains(permBooking)
             : bill.uploadedBy == user.id)) {
       return _error(404, 'NOT_FOUND', 'Không tìm thấy ảnh bill.');
     }
-    return _Reply.image(bill.bytes);
+    return _Reply.image(bill.bytes, _billTypeOf(bill.bytes) ?? 'image/png');
   }
 
   // ----------------------------------------------------------- Tìm phòng

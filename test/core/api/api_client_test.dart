@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -7,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:ngonhome_mobile/core/api/api_client.dart';
 import 'package:ngonhome_mobile/core/api/api_error.dart';
 
+import '../../features/payments/bill_test_support.dart';
 import '../support/fake_server.dart';
 
 class _FakeSession implements SessionTokens {
@@ -70,6 +72,58 @@ void main() {
     expect(request.headers['Content-Type'], startsWith('application/json'));
     expect(bodyOf(request), {'a': 'ữ'});
     expect(request.followRedirects, isFalse);
+  });
+
+  group('Tải file lên', () {
+    test('một phần file, nguyên byte, tên đặt sẵn, có token', () async {
+      final api = client((_) => jsonResponse({'id': 'b1'}, status: 201));
+      final bytes = Uint8List.fromList([for (var i = 0; i < 256; i++) i]);
+      expect(
+        await api.postFile('/api/f', bytes: bytes, contentType: 'image/png'),
+        {'id': 'b1'},
+      );
+      final request = requests.single;
+      expect(request.method, 'POST');
+      expect(bearerOf(request), 'cu');
+      final sent = readUpload(request);
+      expect(sent.bytes, bytes);
+      expect(sent.type, 'image/png');
+      expect(request.followRedirects, isFalse);
+    });
+
+    test('401 thì làm mới rồi gửi lại đúng thân đó một lần', () async {
+      final api = client(
+        (r) => bearerOf(r) == 'moi'
+            ? jsonResponse({'id': 'b1'})
+            : errorResponse(401, 'UNAUTHENTICATED'),
+      );
+      await api.postFile('/api/f', bytes: jpeg(1), contentType: 'image/jpeg');
+      expect(requests, hasLength(2));
+      expect(requests.first.bodyBytes, requests.last.bodyBytes);
+      expect(
+        requests.first.headers['Content-Type'],
+        requests.last.headers['Content-Type'],
+      );
+    });
+
+    test('đổi phiên khi đang tải thì bỏ câu trả lời', () async {
+      final api = client((_) {
+        session.epoch++;
+        return jsonResponse({'id': 'b1'});
+      });
+      await expectLater(
+        api.postFile('/api/f', bytes: jpeg(1), contentType: 'image/jpeg'),
+        throwsA(isA<ApiException>()),
+      );
+    });
+
+    test('413 của Nginx không có mã vẫn giữ mã trạng thái', () async {
+      final api = client((_) => http.Response('<html>', 413));
+      await expectLater(
+        api.postFile('/api/f', bytes: jpeg(1), contentType: 'image/jpeg'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 413)),
+      );
+    });
   });
 
   test('Chuyển hướng là lỗi, không đi theo', () async {

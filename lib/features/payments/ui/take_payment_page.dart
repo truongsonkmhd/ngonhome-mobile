@@ -19,14 +19,20 @@ import '../../orders/data/order.dart';
 import '../../orders/data/order_repository.dart';
 import '../../orders/ui/order_form_fields.dart';
 import '../../orders/ui/order_widgets.dart';
+import '../data/bill_picker.dart';
+import '../data/bill_repository.dart';
 import '../data/payment_repository.dart';
 import '../data/pending_payment_store.dart';
+import 'bill_strip.dart';
+import 'bill_tray.dart';
 import 'take_payment_dialogs.dart';
 
 /// Những gì màn thu tiền cần. Null ở mọi nơi khi công tắc tắt.
 typedef PaymentTools = ({
   PaymentRepository repository,
   PendingPaymentStore pending,
+  BillRepository bills,
+  BillPicker picker,
 });
 
 /// Thiếu quyền xem tiền thì không biết đang thu bao nhiêu, và máy chủ cũng không
@@ -126,6 +132,7 @@ class _Attempt {
           'ORDER_CLOSED' ||
               'PAYMENT_EXCEEDS_BALANCE' ||
               'DUPLICATE' ||
+              'BILL_ALREADY_ATTACHED' ||
               'SUSPECTED_DUPLICATE_PAYMENT',
         ) ||
         (404, 'NOT_FOUND') ||
@@ -155,6 +162,13 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
   final _amount = TextEditingController();
   final _bankRef = TextEditingController();
   final _note = TextEditingController();
+  late final _bills = BillTray(widget.page.tools.bills);
+
+  /// Đang ở máy ảnh hoặc bộ chọn ảnh.
+  bool _picking = false;
+
+  /// Đơn có lúc không thu được nên ảnh đã bị bỏ, người dùng chưa chọn lại.
+  bool _billsDropped = false;
 
   /// Phương thức đang hiện, null khi chưa tải được lần nào.
   List<PaymentMethod>? _methods;
@@ -205,7 +219,9 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
       _amount.text.isNotEmpty ||
       _bankRef.text.trim().isNotEmpty ||
       _note.text.trim().isNotEmpty ||
-      _methodId != null;
+      _methodId != null ||
+      _picking ||
+      !_bills.isEmpty;
 
   @override
   void initState() {
@@ -221,7 +237,9 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
     if (setEquals(oldWidget.user.permissions, widget.user.permissions)) return;
     closeWriteDialogAfterFrame();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_loadOrder());
+      if (!mounted) return;
+      if (!_permitted) _dropBills();
+      unawaited(_loadOrder());
     });
   }
 
@@ -246,6 +264,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
     _amount.dispose();
     _bankRef.dispose();
     _note.dispose();
+    _bills.dispose();
     super.dispose();
   }
 
@@ -294,6 +313,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
     if (!mounted || attempt != _reload.attempts) return null;
     if (denied) {
       setState(() => _denied = true);
+      _dropBills();
       closeWriteDialog();
       return null;
     }
@@ -310,6 +330,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
       if (close) _notice = _orderText;
     });
     if (close || !_permitted) closeWriteDialog();
+    if (!_permitted || _unclear == null && !_payable) _dropBills();
     return fresh;
   }
 
@@ -360,10 +381,59 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
     return true;
   }
 
+  // ---------------------------------------------------------------- ảnh
+
+  void _dropBills() {
+    if (_bills.isEmpty) return;
+    _bills.clear();
+    setState(() => _billsDropped = true);
+  }
+
+  Future<void> _pick(Future<PickedBills> Function() open) async {
+    if (_picking || _busy || _unclear != null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _picking = true;
+      _notice = null;
+    });
+    String? notice;
+    PickedBills? picked;
+    try {
+      picked = await open();
+      // Quyền, đơn có thể đã đổi trong lúc chụp. Mất mạng thì vẫn giữ ảnh.
+      if (mounted) await _loadOrder();
+    } on BillPickException catch (e) {
+      notice = e.message;
+    }
+    if (!mounted) return;
+    setState(() => _picking = false);
+    if (!_payable || !_hasPermissions(_session.user?.permissions ?? const {})) {
+      return;
+    }
+    if (picked != null) notice = _bills.add(picked);
+    if (!_bills.isEmpty) setState(() => _billsDropped = false);
+    if (notice != null) _say(notice);
+  }
+
+  Widget _strip({required bool locked}) {
+    final picker = widget.page.tools.picker;
+    return BillStrip(
+      tray: _bills,
+      orderCode: _order.summary.code,
+      username: widget.user.username,
+      enabled: !_busy && !_picking,
+      onCamera: locked ? null : () => unawaited(_pick(picker.camera)),
+      onGallery: locked
+          ? null
+          : () => unawaited(_pick(() => picker.gallery(limit: _bills.room))),
+    );
+  }
+
   // ---------------------------------------------------------------- ghi
 
   Future<void> _submit() async {
-    if (_busy || !_canOpenDialog) return;
+    if (_busy || _picking || !_canOpenDialog) return;
+    if (_unclear == null && _bills.blocker != null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
@@ -421,6 +491,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
         bankRef: method.bankTransfer ? textOrNull(_bankRef) : null,
         note: textOrNull(_note),
         duplicateReason: null,
+        billFileIds: _bills.ids,
       ), method),
     );
   }
@@ -486,6 +557,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
               if (suspectedPayment(e) case final found?) {
                 return (duplicate: found);
               }
+              if (mounted) _bills.onPaymentRejected(e);
               rethrow;
             } finally {
               if (!attempt.uncertain) {
@@ -545,6 +617,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
     bankRef: p.bankRef,
     note: p.note,
     duplicateReason: reason,
+    billFileIds: p.billFileIds,
   );
 
   /// Ngay trước lần gửi đầu: lưu dấu nhắc, rồi kiểm lại đơn. Đơn hay phương thức
@@ -683,6 +756,8 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
         _amount.clear();
         _bankRef.clear();
         _note.clear();
+        _bills.clear();
+        _billsDropped = false;
         _methodId = null;
         _showErrors = false;
         _notice = 'Lần gửi trước đã được ghi vào đơn.';
@@ -772,6 +847,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
         _amount,
         _bankRef,
         _note,
+        _bills,
       ]),
       builder: (context, _) => PopScope(
         canPop: !_hasInput && unclear == null && !_busy,
@@ -796,6 +872,8 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
                             ),
                             const SizedBox(height: 12),
                             PaymentText(unclear.payment, unclear.method),
+                            const SizedBox(height: 12),
+                            _strip(locked: true),
                           ],
                   ),
                 ),
@@ -896,6 +974,8 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
         maxLines: 4,
       ),
       const MutedText('Không gõ số tài khoản, số điện thoại của khách.'),
+      const SizedBox(height: 16),
+      _strip(locked: false),
     ];
   }
 
@@ -940,6 +1020,7 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
 
   Widget _bottom() {
     final notice = _notice;
+    final blocker = _unclear == null ? _bills.blocker : null;
     return DecoratedBox(
       decoration: const BoxDecoration(
         color: AppColors.surface,
@@ -953,8 +1034,18 @@ class _TakePaymentPanelState extends State<_TakePaymentPanel>
           spacing: 8,
           children: [
             if (notice != null) FormNotice(notice),
+            if (blocker != null) FormNotice(blocker),
+            if (_billsDropped && _unclear == null)
+              const FormNotice(
+                'App đã bỏ ảnh bill vừa chọn. Cần ảnh thì chọn lại trước khi '
+                'ghi.',
+              ),
             FilledButton(
-              onPressed: _busy || _unclear == null && _methods == null
+              onPressed:
+                  _busy ||
+                      _picking ||
+                      blocker != null ||
+                      _unclear == null && _methods == null
                   ? null
                   : _submit,
               child: Text(

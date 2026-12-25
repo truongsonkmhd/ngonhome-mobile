@@ -36,9 +36,12 @@ SuspectedPayment? suspectedPayment(ApiException error) {
   );
 }
 
-/// Đơn khác đã dùng mã giao dịch vừa gửi.
-int? bankRefOrder(ApiException error) => switch (error) {
-  ApiException(code: 'DUPLICATE', details: {'orderCode': final int code}) =>
+/// Đơn đã dùng mã giao dịch, hoặc ảnh bill, vừa gửi.
+int? usedByOrder(ApiException error) => switch (error) {
+  ApiException(
+    code: 'DUPLICATE' || 'BILL_ALREADY_ATTACHED',
+    details: {'orderCode': final int code},
+  ) =>
     code,
   _ => null,
 };
@@ -57,12 +60,18 @@ String? paymentRejection(ApiException error, {required bool uncertain}) {
       'Đơn chỉ còn thiếu ít hơn số vừa nhập, có thể vừa có người thu.',
     ApiException(code: 'IDEMPOTENCY_KEY_REUSED') =>
       'Máy chủ đã có một lệnh cùng khoá này, khoản thu có thể đã được ghi.',
-    ApiException(code: 'DUPLICATE') => switch (bankRefOrder(error)) {
+    ApiException(code: 'DUPLICATE') => switch (usedByOrder(error)) {
       final code? => 'Mã giao dịch này đã ghi ở đơn $code.',
       null => 'Mã giao dịch này đã được ghi rồi.',
     },
+    ApiException(code: 'BILL_ALREADY_ATTACHED') =>
+      'Ảnh bill này đã gắn vào một khoản của '
+          '${switch (usedByOrder(error)) {
+            final code? => 'đơn $code',
+            null => 'đơn khác',
+          }}. Cùng một ảnh thường là cùng một lần chuyển tiền.',
     ApiException(status: 404) =>
-      'Phương thức vừa ngừng dùng, hoặc đơn không còn.',
+      'Phương thức vừa ngừng dùng, ảnh bill hoặc đơn không còn.',
     ApiException(:final traceId) =>
       'Máy chủ không nhận lệnh này.'
           '${traceId == null ? '' : ' (Mã tra cứu: $traceId)'}',
@@ -161,7 +170,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
       idempotencyKey: widget.idempotencyKey,
       validate: widget.duplicate ? _validate : null,
       rejectionText: (e) => paymentRejection(e, uncertain: widget.uncertain()),
-      rejectionAction: (e) => switch (bankRefOrder(e)) {
+      rejectionAction: (e) => switch (usedByOrder(e)) {
         final code? when code != summary.code => (
           label: 'Mở đơn $code',
           run: () => widget.openOrder(code),
@@ -190,7 +199,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
               Text('Còn lại đang là ${formatDong(balance)}'),
               BalanceAfter(balance - widget.payment.amount),
             ],
-            if (widget.method.bankTransfer)
+            if (widget.method.bankTransfer &&
+                widget.payment.billFileIds.isEmpty)
               const Text(
                 'Chưa có ảnh bill, chỉ thu ngân hoặc chủ bổ sung được trên web.',
                 style: TextStyle(color: AppColors.warningText),
@@ -241,6 +251,8 @@ class PaymentText extends StatelessWidget {
       if (payment.note case final note?) Text('Ghi chú: $note'),
       if (payment.duplicateReason case final reason?)
         Text('Lý do ghi thêm: $reason'),
+      if (payment.billFileIds.isNotEmpty)
+        Text('Kèm ${payment.billFileIds.length} ảnh bill'),
     ],
   );
 }

@@ -8,6 +8,7 @@ import 'package:ngonhome_mobile/features/payments/data/pending_payment_store.dar
 
 import '../core/support/fake_server.dart';
 import '../core/support/in_memory_token_store.dart';
+import '../features/payments/bill_test_support.dart';
 
 /// Công tắc Thu tiền. Nút theo công tắc trên cả app nằm ở test/qa.
 void main() {
@@ -36,6 +37,35 @@ void main() {
       'stay_actions.dart',
     });
   });
+
+  for (final on in [true, false]) {
+    test('công tắc ${on ? 'bật' : 'tắt'}: ${on ? 'dọn' : 'không đụng'} ảnh tạm '
+        'lúc mở app và khi hết phiên', () async {
+      final server = FakeServer();
+      final picker = FakeBillPicker();
+      final app = AppDependencies(
+        apiBaseUrl: Uri.parse('https://a.example.test'),
+        httpClient: MockClient(
+          (r) async => await server.routes[r.url.path]!(r),
+        ),
+        tokenStore: InMemoryTokenStore(),
+        takePayment: on,
+        billPicker: picker,
+        pendingPayments: PendingPaymentStore(
+          read: () async => null,
+          write: (_) async {},
+        ),
+      );
+      addTearDown(app.dispose);
+      await app.session.start();
+      expect(picker.clears, on ? 1 : 0);
+      await app.session.login(username: 'a', password: 'b', rememberMe: true);
+      expect(picker.clears, on ? 1 : 0);
+      await app.session.logout();
+      expect(picker.clears, on ? 2 : 0);
+      expect(picker.limits, isEmpty);
+    });
+  }
 
   test(
     'tự đăng xuất thì xoá dấu nhắc của người đó, giữ của người khác',

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,8 @@ import 'package:ngonhome_mobile/features/orders/data/booking_repository.dart';
 import 'package:ngonhome_mobile/features/orders/data/order_repository.dart';
 import 'package:ngonhome_mobile/features/orders/ui/order_detail_page.dart';
 import 'package:ngonhome_mobile/features/orders/ui/order_form_fields.dart';
+import 'package:ngonhome_mobile/features/payments/data/bill_picker.dart';
+import 'package:ngonhome_mobile/features/payments/data/bill_repository.dart';
 import 'package:ngonhome_mobile/features/payments/data/payment_repository.dart';
 import 'package:ngonhome_mobile/features/payments/data/pending_payment_store.dart';
 import 'package:ngonhome_mobile/features/payments/ui/take_payment_page.dart';
@@ -18,6 +21,7 @@ import '../../core/support/fake_server.dart';
 import '../auth/ui/ui_test_support.dart';
 import '../checkout_schedule/ui/schedule_test_support.dart';
 import '../orders/order_test_support.dart';
+import 'bill_test_support.dart';
 
 const _path = '/api/orders/1';
 const _payPath = '$_path/payments';
@@ -56,6 +60,8 @@ void main() {
   String? saved;
   bool saveFails = false;
   bool readFails = false;
+  late FakeBillPicker picker;
+  late FakeBillServer bills;
   Completer<void>? hold;
   Completer<void>? saveGate;
   Completer<void>? orderGate;
@@ -83,6 +89,8 @@ void main() {
 
   setUp(() {
     permissions = ['booking.view', 'payment.create', 'money.view'];
+    picker = FakeBillPicker();
+    bills = FakeBillServer();
     methods = [
       method(1, _cash, 'CASH'),
       method(
@@ -169,7 +177,18 @@ void main() {
         }
       }
     }
+    final ids = (body['billFileIds'] as List?)?.cast<String>() ?? const [];
+    for (final id in ids) {
+      if (!bills.has(id)) return reject(404, 'NOT_FOUND');
+      if (bills.expired.contains(id)) return reject(422, 'INVALID');
+      if (bills.attached[id] case final use?) {
+        return reject(409, 'BILL_ALREADY_ATTACHED', {...use, 'billFileId': id});
+      }
+    }
     record(amount, ref: ref);
+    for (final id in ids) {
+      bills.attach(id, orderCode: 1, by: 'user:nhanvien.mau');
+    }
     return jsonResponse({'payments': <Object>[], 'balance': null}, status: 201);
   }
 
@@ -230,6 +249,7 @@ void main() {
       });
     };
     server.routes[_payPath] = onPay;
+    server.routes[FakeBillServer.path] = bills.onUpload;
     server.routes[_methodsPath] = (_) async {
       await methodsGate?.future;
       return jsonResponse({'items': methods});
@@ -254,6 +274,8 @@ void main() {
                 ? (
                     repository: HttpPaymentRepository(server.api),
                     pending: newStore(),
+                    bills: HttpBillRepository(server.api),
+                    picker: picker,
                   )
                 : null,
             openOrder: (_, code) => opened.add(code),
@@ -1268,6 +1290,428 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('100.000'), findsNothing);
       expect(saved, isNotNull);
+    });
+  });
+
+  group('ảnh bill', () {
+    Finder photo(int i) => find.textContaining('Ảnh $i: ');
+    String stateOf(WidgetTester tester, int i) =>
+        tester.widget<Text>(photo(i)).data!.split(': ').last;
+    bool canReview(WidgetTester tester) =>
+        tester.widget<FilledButton>(button(_review)).onPressed != null;
+
+    Future<void> gallery(WidgetTester tester, List<Uint8List> images) async {
+      picker.next = [images];
+      await tap(tester, 'Chọn ảnh');
+    }
+
+    /// Có hẹn giờ hoặc việc đang treo thì không dùng được pumpAndSettle.
+    Future<void> press(WidgetTester tester, String label) async {
+      await tester.ensureVisible(button(label).last);
+      await tester.pump();
+      await tester.tap(button(label).last);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    testWidgets('chọn, tải, ghi: gửi mã ảnh đúng thứ tự, nguyên byte (T2)', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(onPage('Chọn ảnh trước khi ghi'), findsOneWidget);
+      await fill(tester, by: _bankDay);
+      final images = [jpeg(1), png(2), webp(3)];
+      await gallery(tester, images);
+      expect(picker.limits, [10]);
+      expect(bills.uploads, images);
+      expect(bills.types, ['image/jpeg', 'image/png', 'image/webp']);
+      expect(
+        [for (var i = 1; i < 4; i++) stateOf(tester, i)],
+        ['đã tải xong', 'đã tải xong', 'đã tải xong'],
+      );
+      await tap(tester, _review);
+      expect(inDialog('Kèm 3 ảnh bill'), findsOneWidget);
+      expect(inDialog('Chưa có ảnh bill'), findsNothing);
+      await tap(tester, _write);
+      expect(bodyOf(posts().single)['billFileIds'], ['b1', 'b2', 'b3']);
+      expect(_page, findsNothing);
+      expect(PaintingBinding.instance.imageCache.currentSize, 0);
+    });
+
+    testWidgets('chụp ảnh; chọn hai lần thì chỉ xin số còn thiếu', (
+      tester,
+    ) async {
+      await open(tester);
+      picker.next = [
+        [jpeg(1)],
+      ];
+      await tap(tester, 'Chụp ảnh');
+      expect(picker.limits, [null]);
+      await gallery(tester, [for (var i = 2; i <= 10; i++) jpeg(i)]);
+      expect(picker.limits, [null, 9]);
+      expect(photo(10), findsOneWidget);
+      expect(onPage('Đã đủ 10 ảnh'), findsOneWidget);
+      expect(
+        tester.widget<ButtonStyleButton>(button('Chụp ảnh')).onPressed,
+        isNull,
+      );
+    });
+
+    testWidgets('cùng byte chỉ giữ một, tải một lần (B1)', (tester) async {
+      await open(tester);
+      await gallery(tester, [jpeg(1), jpeg(1)]);
+      expect(photo(1), findsOneWidget);
+      expect(photo(2), findsNothing);
+      expect(onPage('1 ảnh đã chọn rồi'), findsOneWidget);
+      expect(bills.uploads, hasLength(1));
+    });
+
+    testWidgets('HEIC đội tên jpg, quá 10 MB, không đọc được: không tải, nói '
+        'rõ (B10)', (tester) async {
+      await open(tester);
+      picker
+        ..tooLarge = 1
+        ..unreadable = 2;
+      await gallery(tester, [heic, Uint8List(0)]);
+      expect(bills.uploads, isEmpty);
+      expect(photo(1), findsNothing);
+      expect(onPage('1 ảnh quá 10 MB'), findsOneWidget);
+      expect(onPage('2 ảnh không phải JPEG, PNG, WebP'), findsOneWidget);
+      expect(onPage('2 ảnh không đọc được'), findsOneWidget);
+      expect(canReview(tester), isTrue);
+    });
+
+    testWidgets('ảnh đã dùng ở đơn khác: chặn tới khi bỏ (B2)', (tester) async {
+      bills.keep(jpeg(1), 'cu');
+      bills.attach('cu', orderCode: 88, by: 'user:nguoi.khac');
+      await open(tester);
+      await fill(tester);
+      await gallery(tester, [jpeg(1)]);
+      expect(stateOf(tester, 1), 'đã dùng');
+      expect(onPage('đã dùng cho đơn 88'), findsOneWidget);
+      expect(canReview(tester), isFalse);
+      await tap(tester, 'Bỏ');
+      expect(photo(1), findsNothing);
+      expect(canReview(tester), isTrue);
+    });
+
+    for (final (by, mine) in [
+      ('user:nhanvien.mau', true),
+      ('user:nguoi.khac', false),
+    ]) {
+      testWidgets('ảnh đã gắn ở chính đơn này, $by ghi (B2)', (tester) async {
+        bills.keep(jpeg(1), 'cu');
+        bills.attach('cu', orderCode: 1, by: by);
+        await open(tester);
+        await gallery(tester, [jpeg(1)]);
+        expect(onPage('một khoản của chính đơn này'), findsOneWidget);
+        expect(
+          onPage('có thể chính là lần bạn vừa gửi'),
+          mine ? findsOneWidget : findsNothing,
+        );
+        expect(canReview(tester), isFalse);
+      });
+    }
+
+    testWidgets('ảnh bị người khác gắn sau khi tải: không ghi, đánh dấu đúng '
+        'ảnh, sửa được (B2)', (tester) async {
+      await open(tester);
+      await fill(tester);
+      await gallery(tester, [jpeg(1), jpeg(2)]);
+      bills.attach('b2', orderCode: 88, by: 'user:nguoi.khac');
+      await tap(tester, _review);
+      await tap(tester, _write);
+      expect(inDialog('đã gắn vào một khoản của đơn 88'), findsOneWidget);
+      expect(inDialog('cùng một lần chuyển tiền'), findsOneWidget);
+      expect(payments, isEmpty);
+      await tap(tester, 'Mở đơn 88');
+      expect(opened, [88]);
+      expect(stateOf(tester, 1), 'đã tải xong');
+      expect(stateOf(tester, 2), 'đã dùng');
+      expect(canReview(tester), isFalse);
+      expect(onPage('Đang chờ rõ kết quả'), findsNothing);
+      expect(saved, isNull);
+    });
+
+    for (final loss in _Loss.values) {
+      testWidgets('mất mạng ($loss) rồi gửi lại: một khoản, đủ ảnh, thân giống '
+          'từng byte (B3)', (tester) async {
+        await open(tester);
+        await fill(tester, by: _bankDay);
+        await gallery(tester, [jpeg(1), jpeg(2)]);
+        losses = [loss];
+        await tap(tester, _review);
+        await tap(tester, _write);
+        await tap(tester, 'Đóng');
+        expect(onPage('Kèm 2 ảnh bill'), findsOneWidget);
+        expect(photo(2), findsOneWidget);
+        expect(button('Bỏ'), findsNothing);
+        expect(button('Chọn ảnh'), findsNothing);
+        await tap(tester, _resend);
+        await tap(tester, _resend);
+        expect(posts(), hasLength(2));
+        expect(posts().first.bodyBytes, posts().last.bodyBytes);
+        expect(keyOf(posts().first), keyOf(posts().last));
+        expect(amounts(), [100000]);
+        expect(bills.attached.keys, ['b1', 'b2']);
+        expect(bills.uploads, hasLength(2));
+        expect(_page, findsNothing);
+      });
+    }
+
+    testWidgets('gửi lại khi ảnh vừa quá 24 giờ: tải lại, vẫn mã cũ, khoá cũ', (
+      tester,
+    ) async {
+      await open(tester);
+      await fill(tester);
+      await gallery(tester, [jpeg(1)]);
+      losses = [_Loss.request];
+      await tap(tester, _review);
+      await tap(tester, _write);
+      await tap(tester, 'Đóng');
+      bills.expired.add('b1');
+      await tap(tester, _resend);
+      await tap(tester, _resend);
+      expect(payments, isEmpty);
+      expect(bills.uploads, hasLength(2));
+      await tap(tester, 'Đóng');
+      await tap(tester, _resend);
+      await tap(tester, _resend);
+      expect(amounts(), [100000]);
+      expect({for (final r in posts()) r.body}, hasLength(1));
+      expect({for (final r in posts()) keyOf(r)}, hasLength(1));
+    });
+
+    testWidgets('ảnh quá 24 giờ, chưa có gì lửng: tự tải lại rồi ghi được', (
+      tester,
+    ) async {
+      await open(tester);
+      await fill(tester);
+      await gallery(tester, [jpeg(1)]);
+      bills.expired.add('b1');
+      await tap(tester, _review);
+      await tap(tester, _write);
+      expect(inDialog('Chưa ghi khoản nào'), findsOneWidget);
+      await tap(tester, 'Đóng');
+      expect(stateOf(tester, 1), 'đã tải xong');
+      await tap(tester, _review);
+      await tap(tester, _write);
+      expect(amounts(), [100000]);
+    });
+
+    testWidgets('10 ảnh, ảnh thứ 6 mất mạng: thử lại đúng ảnh đó (B4)', (
+      tester,
+    ) async {
+      bills.front = [for (var i = 0; i < 5; i++) null, 0];
+      await open(tester);
+      await gallery(tester, [for (var i = 1; i <= 10; i++) jpeg(i)]);
+      expect(bills.uploads, hasLength(10));
+      expect(stateOf(tester, 6), 'chưa tải được');
+      expect(stateOf(tester, 7), 'đã tải xong');
+      expect(onPage('kiểm tra mạng'), findsOneWidget);
+      expect(canReview(tester), isFalse);
+      await tap(tester, 'Thử lại');
+      expect(bills.uploads, hasLength(11));
+      expect(bills.uploads.last, jpeg(6));
+      expect(stateOf(tester, 6), 'đã tải xong');
+      await fill(tester);
+      await tap(tester, _review);
+      await tap(tester, _write);
+      final ids = bodyOf(posts().single)['billFileIds']! as List;
+      expect(ids, hasLength(10));
+      expect(bills.imageOf(ids[5] as String), jpeg(6));
+    });
+
+    for (final status in [413, 415]) {
+      testWidgets('máy chủ trả $status: chỉ bỏ được, không Thử lại', (
+        tester,
+      ) async {
+        bills.front = [status];
+        await open(tester);
+        await gallery(tester, [jpeg(1)]);
+        expect(stateOf(tester, 1), 'chưa tải được');
+        expect(button('Thử lại'), findsNothing);
+        expect(button('Bỏ'), findsOneWidget);
+        expect(canReview(tester), isFalse);
+      });
+    }
+
+    testWidgets('429 giữa dãy: dừng đúng giờ máy chủ báo rồi đi tiếp (B5)', (
+      tester,
+    ) async {
+      bills.front = [null, 429];
+      await open(tester);
+      await gallery(tester, [jpeg(1), jpeg(2), jpeg(3)]);
+      expect(bills.uploads, hasLength(2));
+      expect(onPage('Đợi tối đa 30 giây'), findsOneWidget);
+      expect(stateOf(tester, 2), 'chờ tải');
+      expect(canReview(tester), isFalse);
+      await tester.pump(const Duration(seconds: 29));
+      expect(bills.uploads, hasLength(2));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(bills.uploads, hasLength(4));
+      expect(stateOf(tester, 3), 'đã tải xong');
+      expect(canReview(tester), isTrue);
+    });
+
+    testWidgets('bỏ ảnh khi đang tải: câu trả lời về muộn không tính (B6)', (
+      tester,
+    ) async {
+      await open(tester);
+      await fill(tester);
+      final gate = bills.gate = Completer<void>();
+      picker.next = [
+        [jpeg(1), jpeg(2)],
+      ];
+      await press(tester, 'Chọn ảnh');
+      expect(stateOf(tester, 1), 'đang tải…');
+      expect(canReview(tester), isFalse);
+      await tester.ensureVisible(button('Bỏ').first);
+      await tester.tap(button('Bỏ').first);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(photo(2), findsNothing);
+      await tap(tester, _review);
+      await tap(tester, _write);
+      expect(bodyOf(posts().single)['billFileIds'], ['b2']);
+    });
+
+    testWidgets('rời màn khi đang tải: hỏi, thôi tải, không lỗi (B6)', (
+      tester,
+    ) async {
+      await open(tester);
+      final gate = bills.gate = Completer<void>();
+      picker.next = [
+        [jpeg(1), jpeg(2)],
+      ];
+      await press(tester, 'Chọn ảnh');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Bỏ khoản thu đang nhập?'), findsOneWidget);
+      await tester.tap(button('Bỏ').last);
+      await tester.pumpAndSettle();
+      expect(_page, findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(bills.uploads, hasLength(1));
+      expect(PaintingBinding.instance.imageCache.currentSize, 0);
+    });
+
+    testWidgets('thôi chụp, bị từ chối máy ảnh: vẫn thu được (B7)', (
+      tester,
+    ) async {
+      await open(tester);
+      await fill(tester);
+      await tap(tester, 'Chụp ảnh');
+      expect(photo(1), findsNothing);
+      picker.error = const BillPickException('Chưa được dùng máy ảnh mẫu');
+      await tap(tester, 'Chụp ảnh');
+      expect(onPage('Chưa được dùng máy ảnh mẫu'), findsOneWidget);
+      await tap(tester, _review);
+      await tap(tester, _write);
+      expect(amounts(), [100000]);
+    });
+
+    testWidgets('Vẫn thu thêm với cùng ảnh: không ghi (B9)', (tester) async {
+      record(100000);
+      await open(tester);
+      await fill(tester);
+      await gallery(tester, [jpeg(1)]);
+      bills.attach('b1', orderCode: 1, by: 'user:nhanvien.mau');
+      await tap(tester, _review);
+      await tap(tester, _write);
+      await tap(tester, _anyway);
+      await type(tester, 'Lý do', 'Khách trả hai lần');
+      await tap(tester, 'Vẫn ghi thu');
+      expect(posts(), hasLength(2));
+      expect(bodyOf(posts().last)['billFileIds'], ['b1']);
+      expect(inDialog('Cùng một ảnh thường là cùng một lần'), findsOneWidget);
+      expect(inDialog('bỏ ảnh'), findsNothing);
+      expect(payments, hasLength(1));
+    });
+
+    testWidgets('mất quyền khi đang chụp: không nhận ảnh (T13)', (
+      tester,
+    ) async {
+      await open(tester);
+      final gate = picker.gate = Completer<void>();
+      picker.next = [
+        [jpeg(1)],
+      ];
+      await press(tester, 'Chụp ảnh');
+      expect(canReview(tester), isFalse);
+      permissions.remove('money.view');
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(photo(1), findsNothing);
+      expect(bills.uploads, isEmpty);
+    });
+
+    testWidgets('mất quyền khi đã có ảnh: ảnh biến mất, không tải tiếp', (
+      tester,
+    ) async {
+      await open(tester);
+      await gallery(tester, [jpeg(1)]);
+      permissions.remove('payment.create');
+      await hideAndResume(tester);
+      await tester.pumpAndSettle();
+      expect(photo(1), findsNothing);
+      expect(find.byType(Image), findsNothing);
+      expect(PaintingBinding.instance.imageCache.currentSize, 0);
+    });
+
+    testWidgets('ảnh bị bỏ lúc đơn tạm không thu được: thu lại được thì nói', (
+      tester,
+    ) async {
+      await open(tester);
+      await fill(tester);
+      await gallery(tester, [jpeg(1)]);
+      balance = 0;
+      await hideAndResume(tester);
+      expect(onPage('Không thu tiền cho đơn này được nữa'), findsOneWidget);
+      balance = 300000;
+      await hideAndResume(tester);
+      expect(photo(1), findsNothing);
+      expect(onPage('App đã bỏ ảnh bill'), findsOneWidget);
+      await tap(tester, 'Chọn ảnh');
+      expect(onPage('App đã bỏ ảnh bill'), findsOneWidget);
+      await gallery(tester, [jpeg(1)]);
+      expect(onPage('App đã bỏ ảnh bill'), findsNothing);
+      expect(stateOf(tester, 1), 'đã tải xong');
+    });
+
+    testWidgets('không ghi log gì về ảnh', (tester) async {
+      final logs = <String>[];
+      final old = debugPrint;
+      debugPrint = (text, {wrapWidth}) => logs.add(text ?? '');
+      bills.front = [500];
+      await open(tester);
+      await gallery(tester, [jpeg(1), heic]);
+      debugPrint = old;
+      expect(logs, isEmpty);
+    });
+
+    testWidgets('360 dp, chữ 200%: dãy ảnh không tràn (T15)', (tester) async {
+      bills.keep(jpeg(2), 'cu');
+      bills.attach('cu', orderCode: 1, by: 'user:nhanvien.mau');
+      bills.front = [500];
+      await open(tester, small: true);
+      Future<void> scrollTo(Finder target) => tester.scrollUntilVisible(
+        target,
+        100,
+        scrollable: find
+            .descendant(of: _page, matching: find.byType(Scrollable))
+            .first,
+      );
+      await scrollTo(button('Chọn ảnh'));
+      await gallery(tester, [jpeg(1), jpeg(2), jpeg(3)]);
+      await scrollTo(photo(3));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     });
   });
 

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'api_error.dart';
+import 'idempotency_key.dart';
 
 /// Phần của phiên đăng nhập mà [ApiClient] cần.
 abstract interface class SessionTokens {
@@ -19,7 +20,7 @@ abstract interface class SessionTokens {
   void onPasswordChangeRequired();
 }
 
-/// Gọi API JSON, và tải ảnh. Không ghi log thân yêu cầu, phản hồi hay token.
+/// Gọi API JSON, tải ảnh về và lên. Không ghi log thân yêu cầu, phản hồi hay token.
 class ApiClient {
   ApiClient({
     required this._baseUrl,
@@ -28,6 +29,9 @@ class ApiClient {
   }) : _http = httpClient;
 
   static const _imageTimeout = Duration(seconds: 60);
+
+  /// Mạng di động gửi lên chậm hơn tải về.
+  static const _uploadTimeout = Duration(minutes: 2);
 
   final Uri _baseUrl;
   final http.Client _http;
@@ -62,6 +66,39 @@ class ApiClient {
     idempotencyKey: idempotencyKey,
     session: authenticated ? _session : null,
   );
+
+  /// Tải một file lên, phần tên `file`. Tên file luôn là tên đặt sẵn: tên gốc có
+  /// thể chứa thông tin của khách.
+  Future<Object?> postFile(
+    String path, {
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    // 128 bit ngẫu nhiên, không thể có sẵn trong ảnh
+    final boundary = 'ngonhome-${newIdempotencyKey()}';
+    final body = BytesBuilder(copy: false)
+      ..add(
+        utf8.encode(
+          '--$boundary\r\n'
+          'Content-Disposition: form-data; name="file"; filename="bill"\r\n'
+          'Content-Type: $contentType\r\n\r\n',
+        ),
+      )
+      ..add(bytes)
+      ..add(utf8.encode('\r\n--$boundary--\r\n'));
+    return _decode(
+      await _request(
+        'POST',
+        path,
+        file: (
+          type: 'multipart/form-data; boundary=$boundary',
+          bytes: body.takeBytes(),
+        ),
+        timeout: _uploadTimeout,
+        session: _session,
+      ),
+    );
+  }
 
   /// Lệnh ghi. Chỉ tự gửi lại một lần sau 401, giữ nguyên thân và khoá; lỗi
   /// khác thì người gọi quyết định gửi lại bằng đúng [idempotencyKey] này.
@@ -112,15 +149,18 @@ class ApiClient {
     Object? body,
     String? idempotencyKey,
     required SessionTokens? session,
-  }) async {
-    final response = await _request(
+  }) async => _decode(
+    await _request(
       method,
       path,
       query: query,
       body: body,
       idempotencyKey: idempotencyKey,
       session: session,
-    );
+    ),
+  );
+
+  static Object? _decode(http.Response response) {
     if (response.bodyBytes.isEmpty) return null;
     try {
       return jsonDecode(utf8.decode(response.bodyBytes));
@@ -135,6 +175,7 @@ class ApiClient {
     String path, {
     Map<String, Object>? query,
     Object? body,
+    ({String type, Uint8List bytes})? file,
     String? idempotencyKey,
     String accept = 'application/json',
     Duration? timeout,
@@ -142,11 +183,13 @@ class ApiClient {
   }) async {
     final uri = _uri(path, query);
     // Mã hoá một lần để lần gửi lại giống hệt lần đầu
-    final bytes = body == null ? null : utf8.encode(jsonEncode(body));
+    final content = body == null
+        ? file
+        : (type: 'application/json', bytes: utf8.encode(jsonEncode(body)));
     Future<http.Response> send(String? token) => _send(
       method,
       uri,
-      bytes,
+      content,
       token,
       idempotencyKey,
       accept,
@@ -196,7 +239,7 @@ class ApiClient {
   Future<http.Response> _send(
     String method,
     Uri uri,
-    List<int>? body,
+    ({String type, Uint8List bytes})? content,
     String? token,
     String? idempotencyKey,
     String accept,
@@ -211,9 +254,9 @@ class ApiClient {
     if (idempotencyKey != null) {
       request.headers['Idempotency-Key'] = idempotencyKey;
     }
-    if (body != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.bodyBytes = body;
+    if (content != null) {
+      request.headers['Content-Type'] = content.type;
+      request.bodyBytes = content.bytes;
     }
     try {
       return await _http

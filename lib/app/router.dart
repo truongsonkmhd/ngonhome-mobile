@@ -231,6 +231,7 @@ class _TabRoute extends StatelessWidget {
           bookings: dependencies.bookings,
           rooms: dependencies.roomSearch,
           services: dependencies.services,
+          payments: dependencies.payments,
           openOrder: openOrder,
         );
         final origin = this.origin;

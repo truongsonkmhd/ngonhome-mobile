@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Nơi duy nhất giữ refresh token.
@@ -12,8 +11,7 @@ abstract interface class TokenStore {
 class SecureTokenStore implements TokenStore {
   const SecureTokenStore([this._storage = deviceStorage]);
 
-  /// Token chỉ ở trên máy này, không theo bản sao lưu sang máy khác.
-  @visibleForTesting
+  /// Dữ liệu chỉ ở trên máy này, không theo bản sao lưu sang máy khác.
   static const deviceStorage = FlutterSecureStorage(
     iOptions: IOSOptions(
       accessibility: KeychainAccessibility.first_unlock_this_device,

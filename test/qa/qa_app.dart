@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngonhome_mobile/app/app.dart';
 import 'package:ngonhome_mobile/app/dependencies.dart';
+import 'package:ngonhome_mobile/app/feature_switches.dart';
 import 'package:ngonhome_mobile/core/session/token_store.dart';
+import 'package:ngonhome_mobile/features/payments/data/pending_payment_store.dart';
 
 import 'qa_server.dart';
 
@@ -37,14 +41,54 @@ class QaTokenStore implements TokenStore {
   }
 }
 
+/// Kho dấu nhắc thu tiền giả, sống qua các lần mở app như [QaTokenStore].
+class QaPendingPayments {
+  /// Đúng chữ đang nằm trong máy.
+  String? text;
+
+  /// 'đọc', 'ghi', 'xoá', theo thứ tự app gọi.
+  final List<String> ops = [];
+
+  /// Tên việc ở [ops] đang lỗi, đang treo mãi.
+  final Set<String> broken = {};
+  final Set<String> stuck = {};
+
+  Future<void> _do(String op) async {
+    ops.add(op);
+    await Future<void>.delayed(const Duration(milliseconds: 3));
+    if (stuck.contains(op)) await Completer<void>().future;
+    if (broken.contains(op)) throw StateError('kho lỗi');
+  }
+
+  /// Mỗi lần mở app một bản mới, chung chữ đã lưu.
+  PendingPaymentStore open() => PendingPaymentStore(
+    read: () async {
+      await _do('đọc');
+      return text;
+    },
+    write: (value) async {
+      await _do(value == null ? 'xoá' : 'ghi');
+      text = value;
+    },
+  );
+}
+
 /// Một lần chạy app thật nối vào [QaServer]. Tạo trong thân testWidgets.
 class QaApp {
-  QaApp(this.tester, this.server, [QaTokenStore? store])
-    : store = store ?? QaTokenStore() {
+  /// Không truyền [takePayment] thì theo công tắc của bản phát hành.
+  QaApp(
+    this.tester,
+    this.server, [
+    QaTokenStore? store,
+    bool takePayment = takePaymentEnabled,
+    QaPendingPayments? pending,
+  ]) : store = store ?? QaTokenStore() {
     dependencies = AppDependencies(
       apiBaseUrl: Uri.parse('https://qa.example.test'),
       httpClient: server,
       tokenStore: this.store,
+      takePayment: takePayment,
+      pendingPayments: pending?.open(),
     );
     addTearDown(dependencies.dispose);
   }
@@ -56,9 +100,17 @@ class QaApp {
     QaServer server, {
     QaUser? user,
     Finder? landing,
+    bool takePayment = takePaymentEnabled,
+    QaPendingPayments? pending,
   }) async {
     final token = server.issueRefreshFor(user ?? server.users.first);
-    final app = QaApp(tester, server, QaTokenStore(token));
+    final app = QaApp(
+      tester,
+      server,
+      QaTokenStore(token),
+      takePayment,
+      pending,
+    );
     await app.open();
     expect(landing ?? scheduleBar, findsOneWidget);
     return app;

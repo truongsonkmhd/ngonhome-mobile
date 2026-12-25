@@ -12,6 +12,8 @@ import '../../../core/ui/auto_refresh_binding.dart';
 import '../../../core/ui/write_dialog_host.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../housekeeping/ui/room_board_filter.dart';
+import '../../payments/data/pending_payment_store.dart';
+import '../../payments/ui/take_payment_page.dart';
 import '../../services/data/service_repository.dart';
 import '../../services/ui/add_services_page.dart';
 import '../data/order.dart';
@@ -127,7 +129,7 @@ const _orderChangedText = 'Đơn vừa thay đổi. Xem lại đơn trước khi
 const _permissionsChangedText =
     'Quyền của bạn vừa thay đổi. Xem lại đơn rồi bấm lại.';
 
-/// Nút sửa, thêm dịch vụ, nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến
+/// Nút sửa, thêm dịch vụ, thu tiền, nhận phòng, trả phòng, hoàn tác, huỷ, khách không đến
 /// ở đáy chi tiết đơn. Nút xoá ở từng dòng dịch vụ gọi [StayActionsState.deleteService].
 ///
 /// Bấm là tải lại đơn và quyền, còn hợp lệ mới mở hộp: hai lệnh nhận, trả không
@@ -146,7 +148,7 @@ class StayActions extends StatefulWidget {
 
   final SessionController session;
 
-  /// Null thì không có nút Sửa đơn, Thêm dịch vụ.
+  /// Null thì không có nút Sửa đơn, Thêm dịch vụ, Thu tiền.
   final EditOrderTools? edit;
   final OrderDetailController controller;
   final OrderRepository repository;
@@ -160,7 +162,7 @@ class StayActions extends StatefulWidget {
   State<StayActions> createState() => StayActionsState();
 }
 
-enum _Task { edit, addServices, deleteService }
+enum _Task { edit, addServices, deleteService, takePayment }
 
 class StayActionsState extends State<StayActions> with WriteDialogHost {
   /// Lệnh đang chạy, từ lúc tải lại đơn tới khi có kết quả.
@@ -170,8 +172,12 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
   _Task? _task;
 
   /// Kết quả lần bấm trước. Nằm ngay trên nút, không dùng thanh báo nổi vì nó
-  /// che mất nút. Có bản đơn mới hơn thì bỏ.
+  /// che mất nút. Có bản đơn mới hơn thì bỏ. Không đưa số tiền vào đây: câu còn
+  /// trên màn khi người xem vừa mất quyền xem tiền.
   String? _notice;
+
+  /// Câu nhắc lần ghi thu chưa rõ kết quả. Luôn null khi công tắc Thu tiền tắt.
+  String? _pendingPayment;
 
   /// Bản đơn mới nhất đã thấy ở controller hiện tại.
   OrderDetail? _seen;
@@ -183,6 +189,7 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
   void initState() {
     super.initState();
     widget.controller.addListener(_onLoaded);
+    unawaited(_loadPendingPayment());
   }
 
   @override
@@ -203,7 +210,28 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
   }
 
   @override
-  void onLateWrite() => widget.controller.loadNow();
+  void onLateWrite() {
+    widget.controller.loadNow();
+    unawaited(_loadPendingPayment());
+  }
+
+  Future<void> _loadPendingPayment() async {
+    final store = widget.edit?.payments?.pending;
+    if (store == null) return;
+    String? text;
+    try {
+      text = pendingPaymentText(
+        await store.of(
+          widget.user.id,
+          widget.controller.code,
+          now: widget.now(),
+        ),
+      );
+    } catch (_) {
+      text = pendingPaymentUnreadableText;
+    }
+    if (mounted) setState(() => _pendingPayment = text);
+  }
 
   void _onLoaded() {
     final detail = widget.controller.detail;
@@ -299,6 +327,31 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
     );
   }
 
+  Future<void> _takePayment(PaymentTools payments) async {
+    final c = widget.controller;
+    final openOrder = widget.edit!.openOrder;
+    final detail = await _reloaded(c);
+    if (detail == null || !mounted) return;
+    if (!canTakePayment(detail.summary, c.permissions)) {
+      return _say(_orderChangedText);
+    }
+    await _openPage(
+      TakePaymentPage(
+        session: widget.session,
+        orders: widget.repository,
+        tools: payments,
+        detail: detail,
+        permissions: c.permissions,
+        facilityName: c.facilityName,
+        now: widget.now,
+        openOrder: openOrder,
+        onLateWrite: _onPageLateWrite,
+      ),
+      done: 'Đã ghi khoản thu vào đơn ${detail.summary.code}',
+      accepted: 'Máy chủ đã ghi khoản thu',
+    );
+  }
+
   void _onPageLateWrite() {
     if (mounted) onLateWrite();
   }
@@ -312,6 +365,8 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
     final saved = await Navigator.of(context)
         .push<bool>(MaterialPageRoute(builder: (_) => page));
     if (!mounted) return;
+    // Trước khi tải đơn: mất mạng thì tải lâu, mà câu nhắc phải thấy ngay
+    unawaited(_loadPendingPayment());
     // Dù không lưu: màn đó có thể đã thấy bản mới hơn
     final after = await widget.controller.reload();
     if (!mounted || saved != true) return;
@@ -660,9 +715,19 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
           order != null && canManageServices(order, widget.user.permissions)
           ? widget.edit?.services
           : null;
+      final payments =
+          order != null && canTakePayment(order, widget.user.permissions)
+          ? widget.edit?.payments
+          : null;
+      // Thiếu quyền xem tiền thì cũng không có mục Thanh toán để xem
+      final pending = widget.user.permissions.contains('money.view')
+          ? _pendingPayment
+          : null;
       if (actions.isEmpty &&
           tools == null &&
           services == null &&
+          payments == null &&
+          pending == null &&
           notice == null) {
         return const SizedBox.shrink();
       }
@@ -695,6 +760,19 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
               _task == _Task.addServices ? 'Đang tải lại đơn…' : 'Thêm dịch vụ',
             ),
           ),
+        if (payments != null)
+          OutlinedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _startTask(
+                    _Task.takePayment,
+                    () => _takePayment(payments),
+                  ),
+            icon: const Icon(Icons.payments_outlined),
+            label: Text(
+              _task == _Task.takePayment ? 'Đang tải lại đơn…' : 'Thu tiền',
+            ),
+          ),
         for (final a in actions)
           if (a._closesOrder) _button(a, blocked: blocked.containsKey(a)),
       ];
@@ -718,6 +796,11 @@ class StayActionsState extends State<StayActions> with WriteDialogHost {
                     notice,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
+                ),
+              if (pending != null)
+                Text(
+                  pending,
+                  style: const TextStyle(color: AppColors.warningText),
                 ),
               for (final text in blocked.values)
                 Text(

@@ -14,7 +14,9 @@
 // OrderWriter.create, OrderService.overlap (tạo một đơn, không kèm khoản thu),
 // và OrderController.update, OrderWriter.update (sửa đơn), và
 // ServiceLineService, StayController.addLines, deleteLine (thêm, xoá dịch vụ;
-// không dựng lệnh Thêm giờ, dòng phí thêm giờ đặt sẵn ở đơn).
+// không dựng lệnh Thêm giờ, dòng phí thêm giờ đặt sẵn ở đơn), và
+// PaymentMethodService.list, PaymentController.create, PaymentService,
+// PaymentLedger.record (ghi một khoản thu, không dựng gắn ảnh bill).
 // Không dùng lại đồ giả của các test khác. [QaServer.backend] chọn bản máy chủ.
 // Không dựng: lọc thông báo theo ngày,
 // phạm vi cơ sở của người dùng, báo xong từng việc dọn, bảng giá
@@ -189,6 +191,44 @@ class QaBank {
   bool active;
 }
 
+/// Một dòng payment_method. Tên, ngân hàng, số tài khoản đều là giả.
+class QaMethod {
+  QaMethod(
+    this.id,
+    this.name,
+    this.kind, {
+    this.account,
+    this.shift,
+    this.bin,
+    this.accountNumber,
+    this.active = true,
+  });
+
+  final int id;
+  String name;
+
+  /// CASH, BANK_TRANSFER, E_WALLET, CARD hoặc DEBT.
+  final String kind;
+  String? account;
+  final String? shift;
+  final String? bin;
+  final String? accountNumber;
+  bool active;
+
+  Map<String, Object?> get _json => {
+    'id': id,
+    'name': name,
+    'kind': kind,
+    'receivingAccountName': account,
+    'shift': shift,
+    'sortOrder': id,
+    'active': active,
+    'version': 0,
+    'bankBin': bin,
+    'accountNumber': accountNumber,
+  };
+}
+
 /// Một dòng room_lock.
 class QaLock {
   QaLock(
@@ -296,7 +336,11 @@ class QaBooking {
 
   /// Sổ thanh toán. Để trống mà [balance] khác tiền phòng thì coi như đã thu
   /// phần chênh; không trống thì phải khớp [balance].
-  final List<QaPayment> payments;
+  List<QaPayment> payments;
+
+  /// Phần đã thu không có dòng trong [payments], có từ lúc lệnh thu đầu tiên
+  /// ghi vào đơn đang để trống sổ.
+  int _unlisted = 0;
   List<QaLine> lines;
 
   /// buffer_minutes: giờ dọn sau khách, mỗi đơn một số.
@@ -329,7 +373,9 @@ class QaBooking {
           (p) => p.kind == kind && !payments.any((r) => r.reversesId == p.id),
         )
         .fold(0, (sum, p) => sum + p.amount);
-    final paid = payments.isEmpty ? total - balance : sum('PAYMENT');
+    final paid = payments.isEmpty
+        ? total - balance
+        : _unlisted + sum('PAYMENT');
     final refunded = -sum('REFUND');
     if (total - paid + refunded != balance) {
       throw StateError('Đơn $code: sổ thanh toán không khớp Còn lại.');
@@ -342,6 +388,12 @@ class QaBooking {
       'refunded': refunded,
       'balance': balance,
     };
+  }
+
+  void _record(QaPayment p) {
+    if (payments.isEmpty) _unlisted = _money['paid']!;
+    payments = [...payments, p];
+    balance -= p.amount;
   }
 
   /// Đã thu trừ đã hoàn.
@@ -383,6 +435,10 @@ class QaPayment {
     this.reversesId,
     this.billIds = const [],
     this.receivedAt,
+    this.recordedAt,
+    this.recordedBy = 'user:thungan.mau',
+    this.methodName,
+    this.duplicateReason,
     int? method,
   }) : method = method ?? (transfer ? 1 : 2);
 
@@ -399,7 +455,17 @@ class QaPayment {
   /// Giờ nhận tiền; null là giờ ghi chung của máy chủ giả.
   final DateTime? receivedAt;
 
-  /// Phương thức, trong [QaServer.methods].
+  /// Null là giờ ghi chung của máy chủ giả.
+  final DateTime? recordedAt;
+  final String recordedBy;
+
+  /// Null thì theo [transfer].
+  final String? methodName;
+
+  /// Cột duplicate_confirmed_reason: có lưu, không trả ra ở đâu.
+  final String? duplicateReason;
+
+  /// Phương thức, trong [QaServer.methods] hoặc [QaServer.payMethods].
   final int method;
 }
 
@@ -829,6 +895,18 @@ class QaServer extends http.BaseClient {
   /// Yêu cầu kế tiếp tới đường dẫn này bị rơi trước khi tới máy chủ.
   final Set<String> dropRequestOnce = {};
 
+  /// App thấy đứt mạng, còn yêu cầu vẫn trên đường tới máy chủ cho tới khi gọi
+  /// [deliverLate].
+  final Set<String> delayRequestOnce = {};
+  final List<QaCall> _late = [];
+
+  /// Các yêu cầu bị trễ giờ mới tới; trả trạng thái máy chủ đã trả lời.
+  List<int> deliverLate() {
+    final arrived = [..._late];
+    _late.clear();
+    return [for (final call in arrived) call.status = _handle(call).status];
+  }
+
   /// Như [loseReplyOnce] nhưng chọn theo câu trả lời; tự gỡ sau lần đầu.
   bool Function(QaCall call)? loseReplyWhen;
 
@@ -922,6 +1000,12 @@ class QaServer extends http.BaseClient {
   final List<({int code, String by, int version})> updateWrites = [];
   final List<QaLockWrite> lockWrites = [];
   final List<QaLineWrite> lineWrites = [];
+
+  /// Mỗi khoản thu ghi thật, qua lệnh.
+  final List<({int code, int paymentId, int amount, String by})> payWrites = [];
+
+  /// Bảng payment_method, theo thứ tự máy chủ trả về.
+  List<QaMethod> payMethods = [];
 
   /// Bảng notification, thứ tự nào cũng được.
   List<QaNotification> notifications = [];
@@ -1045,6 +1129,9 @@ class QaServer extends http.BaseClient {
       lineCalls.where((c) => c.method == 'POST');
   Iterable<QaCall> get deleteLineCalls =>
       lineCalls.where((c) => c.method == 'DELETE');
+  Iterable<QaCall> get payCalls => calls.where(
+    (c) => RegExp(r'^/api/orders/\d+/payments$').hasMatch(c.path),
+  );
   Iterable<QaCall> get lockCalls =>
       calls.where((c) => RegExp(r'^/api/room-locks(/|$)').hasMatch(c.path));
   Iterable<QaCall> get customerLists => to('/api/customers');
@@ -1150,8 +1237,40 @@ class QaServer extends http.BaseClient {
   /// Như [beforeClose], cho lệnh thêm, xoá dịch vụ.
   void Function()? beforeServiceWrite;
 
+  /// Như [beforeClose], cho lệnh ghi khoản thu.
+  void Function()? beforePay;
+
   /// Thu ngân thu [amount] trên máy khác. Không đổi version của đơn.
-  void collect(int code, int amount) => booking(code).balance -= amount;
+  void collect(int code, int amount) {
+    final b = booking(code)..balance -= amount;
+    if (b.payments.isNotEmpty) b._unlisted += amount;
+  }
+
+  /// Thu ngân đảo khoản [paymentId] trên web (PaymentService.reverse).
+  void reversePayment(int code, int paymentId) {
+    final b = booking(code);
+    final p = b.payments.singleWhere((p) => p.id == paymentId);
+    b
+      ..payments = [
+        ...b.payments,
+        QaPayment(
+          _nextPaymentId,
+          -p.amount,
+          kind: 'REVERSAL',
+          method: p.method,
+          transfer: p.transfer,
+          methodName: p.methodName,
+          reason: 'Ghi nhầm',
+          reversesId: p.id,
+          receivedAt: _seconds(wallClock()),
+          recordedAt: _seconds(wallClock()),
+        ),
+      ]
+      ..balance += p.amount;
+  }
+
+  int get _nextPaymentId =>
+      bookings.expand((o) => o.payments).fold(4000, (m, p) => max(m, p.id)) + 1;
 
   /// Mọi access token đang có hết hạn ngay, phiên vẫn sống.
   void expireAccessTokens() {
@@ -1207,6 +1326,10 @@ class QaServer extends http.BaseClient {
     await Future<void>.delayed(uplink);
     if (offline || dropRequestOnce.remove(call.path)) {
       throw http.ClientException('mất mạng', request.url);
+    }
+    if (delayRequestOnce.remove(call.path)) {
+      _late.add(call);
+      throw http.ClientException('đứt kết nối', request.url);
     }
 
     final reply = _handle(call);
@@ -1345,6 +1468,11 @@ class QaServer extends http.BaseClient {
         return _priceQuote(user, call);
       case 'GET /api/booking-sources':
         return _sourceList();
+      case 'GET /api/payment-methods':
+        // Ai đăng nhập cũng đọc được, kể cả số tài khoản
+        return _Reply(200, {
+          'items': [for (final m in payMethods) m._json],
+        });
       case 'POST /api/orders':
         return _createOrder(user, call);
     }
@@ -1375,6 +1503,7 @@ class QaServer extends http.BaseClient {
     final noShow = idIn(r'/api/orders/(\d+)/no-show');
     final lock = idIn(r'/api/room-locks/(\d+)');
     final lines = idIn(r'/api/orders/(\d+)/service-lines');
+    final pay = idIn(r'/api/orders/(\d+)/payments');
     final line = RegExp(r'^/api/orders/(\d+)/service-lines/(\d+)$')
         .firstMatch(call.path);
     return switch (call.method) {
@@ -1384,6 +1513,7 @@ class QaServer extends http.BaseClient {
       'POST' when cancel != null => _cancelOrder(user, cancel, call),
       'POST' when noShow != null => _noShow(user, noShow, call),
       'POST' when lines != null => _addLines(user, lines, call),
+      'POST' when pay != null => _pay(user, pay, call),
       'DELETE' when line != null => _deleteLine(
         user,
         int.parse(line[1]!),
@@ -2683,27 +2813,7 @@ class QaServer extends http.BaseClient {
               'code': next.first.code,
               'checkInAt': qaInstant(next.first.checkIn),
             },
-      'payments': [
-        for (final p in b.payments)
-          {
-            'id': p.id,
-            'kind': p.kind,
-            'amount': p.amount,
-            'paymentMethodId': p.transfer ? 1 : 2,
-            'paymentMethodName': p.transfer ? 'Chuyển khoản' : 'Tiền mặt',
-            'receivedAt': instant(p.receivedAt) ?? at,
-            'recordedAt': at,
-            'recordedBy': 'user:thungan.mau',
-            'note': p.note,
-            'reason': p.reason,
-            'bankTransactionRef': p.bankRef,
-            'reversesPaymentId': p.reversesId,
-            'reversed': b.payments.any((r) => r.reversesId == p.id),
-            'billFileIds': p.billIds,
-            'missingBill':
-                p.kind == 'PAYMENT' && p.transfer && p.billIds.isEmpty,
-          },
-      ],
+      'payments': [for (final p in b.payments) _paymentJson(b, p)],
       'serviceLines': [
         // ORDER BY created_at, id
         for (final l
@@ -2729,6 +2839,218 @@ class QaServer extends http.BaseClient {
               },
       ],
     };
+  }
+
+  // ------------------------------------------------ Ghi khoản thu
+
+  /// OrderReader.payment. Lý do vượt nghi trùng không có trong câu trả lời.
+  static Map<String, Object?> _paymentJson(QaBooking b, QaPayment p) => {
+    'id': p.id,
+    'kind': p.kind,
+    'amount': p.amount,
+    'paymentMethodId': p.methodName == null ? (p.transfer ? 1 : 2) : p.method,
+    'paymentMethodName':
+        p.methodName ?? (p.transfer ? 'Chuyển khoản' : 'Tiền mặt'),
+    'receivedAt': qaInstant(p.receivedAt ?? _recorded),
+    'recordedAt': qaInstant(p.recordedAt ?? _recorded),
+    'recordedBy': p.recordedBy,
+    'note': p.note,
+    'reason': p.reason,
+    'bankTransactionRef': p.bankRef,
+    'reversesPaymentId': p.reversesId,
+    'reversed': b.payments.any((r) => r.reversesId == p.id),
+    'billFileIds': p.billIds,
+    'missingBill': p.kind == 'PAYMENT' && p.transfer && p.billIds.isEmpty,
+  };
+
+  /// PaymentController.create: thân hợp lệ, rồi quyền, rồi khoá, rồi đơn.
+  _Reply _pay(QaUser user, int code, QaCall call) {
+    final race = beforePay;
+    beforePay = null;
+    race?.call();
+    final body = call.body;
+    final (amount, methodId) = (body['amount'], body['paymentMethodId']);
+    if ((amount != null && amount is! int) ||
+        (methodId != null && methodId is! int)) {
+      return _badRequest;
+    }
+    final texts = {
+      'bankTransactionRef': 100,
+      'note': 500,
+      'duplicateConfirmedReason': 500,
+    };
+    if (texts.keys.any((k) => body[k] != null && body[k] is! String)) {
+      return _badRequest;
+    }
+    if (body['receivedAt'] != null || body['billFileIds'] != null) {
+      throw UnimplementedError('QaServer chưa dựng: giờ nhận, ảnh bill');
+    }
+    if (amount is! int ||
+        amount < 1 ||
+        amount > 10000000000 ||
+        methodId is! int ||
+        methodId < 1 ||
+        texts.entries.any(
+          (e) => ((body[e.key] as String?)?.length ?? 0) > e.value,
+        )) {
+      return _badBody;
+    }
+    if (!user.permissions.contains(permPay)) return _forbidden;
+    final reply = _runOnce(
+      user,
+      call,
+      'POST /api/orders/$code/payments',
+      // Thứ tự trường của record NewPayment
+      {
+        'amount': amount,
+        'paymentMethodId': methodId,
+        'receivedAt': null,
+        'billFileIds': null,
+        for (final k in texts.keys) k: body[k],
+      },
+      () => _doPay(
+        user,
+        code,
+        amount: amount,
+        methodId: methodId,
+        bankRef: _blankToNull(body['bankTransactionRef'] as String?),
+        note: _blankToNull(body['note'] as String?),
+        reason: _blankToNull(body['duplicateConfirmedReason'] as String?),
+      ),
+    );
+    if (reply.status != 200) return reply;
+    // PaymentResult.forCaller, áp cả lên kết quả lưu theo khoá
+    return _Reply(
+      201,
+      user.permissions.contains(permMoney)
+          ? reply.json
+          : const {'payments': <Object>[], 'balance': null},
+    );
+  }
+
+  /// OrderAccess.lock, requireOpen rồi PaymentLedger.record, đúng thứ tự.
+  _Reply _doPay(
+    QaUser user,
+    int code, {
+    required int amount,
+    required int methodId,
+    required String? bankRef,
+    required String? note,
+    required String? reason,
+  }) {
+    final b = bookings.where((b) => b.code == code).firstOrNull;
+    if (b == null) {
+      return _error(404, 'NOT_FOUND', 'Không tìm thấy đơn $code.');
+    }
+    if (!b._open) return _closedForService(b);
+    String money(int v) => _dong(v).replaceFirst(' đ', ' đồng');
+    if (amount > b.balance) {
+      return _conflict(
+        'PAYMENT_EXCEEDS_BALANCE',
+        'Số tiền ${money(amount)} vượt số còn lại '
+            '${money(max(b.balance, 0))} của đơn $code.',
+        {'balance': b.balance},
+      );
+    }
+    final method = payMethods
+        .where((m) => m.id == methodId && m.active)
+        .firstOrNull;
+    if (method == null) {
+      return _error(
+        404,
+        'NOT_FOUND',
+        'Không tìm thấy phương thức thanh toán đang dùng.',
+      );
+    }
+    final now = _seconds(wallClock());
+    if (bankRef != null) {
+      for (final o in bookings) {
+        for (final p in o.payments) {
+          if (p.bankRef?.trim().toLowerCase() != bankRef.toLowerCase()) {
+            continue;
+          }
+          return _conflict(
+            'DUPLICATE',
+            'Mã giao dịch ngân hàng $bankRef đã ghi ở khoản ${p.id} của đơn '
+                '${o.code}.',
+            {'paymentId': p.id, 'orderCode': o.code},
+          );
+        }
+      }
+    }
+    if (reason == null) {
+      final since = now.subtract(const Duration(minutes: 10));
+      QaPayment? hit;
+      for (final p in b.payments) {
+        final at = p.recordedAt ?? _recorded;
+        if (p.kind == 'PAYMENT' &&
+            p.amount == amount &&
+            !at.isBefore(since) &&
+            !b.payments.any((r) => r.reversesId == p.id) &&
+            (hit == null || !at.isBefore(hit.recordedAt ?? _recorded))) {
+          hit = p;
+        }
+      }
+      if (hit != null) {
+        final at = hit.recordedAt ?? _recorded;
+        final v = at.toUtc().add(const Duration(hours: 7));
+        String two(int n) => '$n'.padLeft(2, '0');
+        return _conflict(
+          'SUSPECTED_DUPLICATE_PAYMENT',
+          'Đơn $code vừa ghi ${money(amount)} lúc '
+              '${two(v.hour)}:${two(v.minute)} bởi ${hit.recordedBy} (khoản '
+              '${hit.id}). Nếu đúng là khoản khác, nhập lý do để ghi.',
+          {
+            'paymentId': hit.id,
+            'recordedBy': hit.recordedBy,
+            'recordedAt': qaInstant(at),
+          },
+        );
+      }
+    }
+    final by = 'user:${user.username}';
+    final payment = QaPayment(
+      _nextPaymentId,
+      amount,
+      transfer: method.kind == 'BANK_TRANSFER',
+      method: method.id,
+      methodName: method.name,
+      note: note,
+      bankRef: bankRef,
+      duplicateReason: reason,
+      receivedAt: now,
+      recordedAt: now,
+      recordedBy: by,
+    );
+    b._record(payment);
+    payWrites.add((
+      code: code,
+      paymentId: payment.id,
+      amount: amount,
+      by: user.username,
+    ));
+    notifications = [
+      ...notifications,
+      QaNotification(
+        notifications.fold(8000, (m, n) => max(m, n.id)) + 1,
+        'PAYMENT_RECEIVED',
+        occurredAt: wallClock(),
+        facilityId: room(b.roomId).facilityId,
+        orderCode: code,
+        roomCode: room(b.roomId).code,
+        actor: by,
+        amount: amount,
+        detail: {
+          'paymentId': '${payment.id}',
+          'paymentMethodName': method.name,
+          'receivedAt': qaInstant(now),
+        },
+      ),
+    ];
+    return _Reply(200, {
+      'payments': [_paymentJson(b, payment)],
+      'balance': b._money,
+    });
   }
 
   // ------------------------------------------------ Thêm, xoá dịch vụ
@@ -5651,7 +5973,11 @@ class QaServer extends http.BaseClient {
               ('${f['id']}', f['name']! as String),
           ],
           'SOURCE' => [for (final (id, name) in sources) ('$id', name)],
-          _ => [for (final (id, name) in methods) ('$id', name)],
+          _ => [
+            for (final (id, name) in methods) ('$id', name),
+            for (final m in payMethods)
+              if (!methods.any((o) => o.$1 == m.id)) ('${m.id}', m.name),
+          ],
         };
         Map<String, Object?> row(String key, String label, List<QaPayment> l) {
           int sum(String kind) => l

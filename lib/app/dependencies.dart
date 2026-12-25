@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 
 import '../core/api/api_client.dart';
@@ -17,6 +19,9 @@ import '../features/orders/data/order_repository.dart';
 import '../features/orders/ui/orders_controller.dart';
 import '../features/overview/data/overview_repository.dart';
 import '../features/overview/ui/live_controller.dart';
+import '../features/payments/data/payment_repository.dart';
+import '../features/payments/data/pending_payment_store.dart';
+import '../features/payments/ui/take_payment_page.dart';
 import '../features/reports/data/report_repository.dart';
 import '../features/reports/ui/reports_controller.dart';
 import '../features/room_calendar/data/room_calendar_repository.dart';
@@ -24,14 +29,17 @@ import '../features/room_calendar/ui/room_calendar_controller.dart';
 import '../features/room_search/data/room_search_repository.dart';
 import '../features/room_search/ui/room_search_form.dart';
 import '../features/services/data/service_repository.dart';
+import 'feature_switches.dart';
 
 /// Các đối tượng dùng chung, tạo một lần lúc mở app. Test truyền
-/// [httpClient] và [tokenStore] giả.
+/// [httpClient], [tokenStore] và [pendingPayments] giả, và bật [takePayment].
 class AppDependencies {
   AppDependencies({
     required Uri apiBaseUrl,
     http.Client? httpClient,
     TokenStore tokenStore = const SecureTokenStore(),
+    bool takePayment = takePaymentEnabled,
+    PendingPaymentStore? pendingPayments,
   }) : _http = httpClient ?? http.Client() {
     final api = ApiClient(baseUrl: apiBaseUrl, httpClient: _http);
     session = SessionController(
@@ -46,6 +54,12 @@ class AppDependencies {
     orders = HttpOrderRepository(api);
     bookings = HttpBookingRepository(api);
     services = HttpServiceRepository(api);
+    payments = takePayment
+        ? (
+            repository: HttpPaymentRepository(api),
+            pending: pendingPayments ?? PendingPaymentStore.secure(),
+          )
+        : null;
     guests = HttpGuestRepository(api);
     roomCalendar = HttpRoomCalendarRepository(api);
     reports = HttpReportRepository(api);
@@ -62,6 +76,10 @@ class AppDependencies {
   late final OrderRepository orders;
   late final BookingRepository bookings;
   late final ServiceRepository services;
+
+  /// Null khi công tắc Thu tiền tắt.
+  late final PaymentTools? payments;
+  int? _lastUserId;
   late final GuestRepository guests;
   late final RoomCalendarRepository roomCalendar;
   late final ReportRepository reports;
@@ -79,6 +97,7 @@ class AppDependencies {
   /// Tự đăng xuất thì quên bộ lọc. Hết phiên thì giữ, để cùng người đó đăng
   /// nhập lại vẫn còn lựa chọn cũ.
   void _onSessionChanged() {
+    _lastUserId = session.user?.id ?? _lastUserId;
     if (session.status == SessionStatus.signedOut &&
         session.endReason == SessionEndReason.loggedOut) {
       checkoutFilterMemory.clear();
@@ -90,6 +109,7 @@ class AppDependencies {
       roomCalendarMemory.clear();
       reportFilterMemory.clear();
       notificationFilterMemory.clear();
+      unawaited(payments?.pending.clear(_lastUserId));
     }
   }
 

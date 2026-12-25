@@ -48,3 +48,6 @@ String formatStamp(DateTime instant) =>
 /// `HH:mm dd/MM/yyyy` theo giờ Việt Nam.
 String formatVietnamDateTime(DateTime instant) =>
     '${formatVietnamTime(instant)} ${formatDateDisplay(vietnamDateOf(instant))}';
+
+/// Giờ trong ngày, 0 đến 23, theo giờ Việt Nam.
+int vietnamHourOf(DateTime instant) => _inVietnam(instant).hour;

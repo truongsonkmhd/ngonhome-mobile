@@ -78,14 +78,14 @@ class OrderDetailController extends AutoRefreshController<int, OrderDetail> {
   OrderDetailController({
     required this._repository,
     required this._fetchFacilities,
-    required this._code,
+    required this.code,
     required this._reloadPermissions,
     super.now = DateTime.now,
   });
 
   final OrderRepository _repository;
   final Future<List<Facility>> Function() _fetchFacilities;
-  final int _code;
+  final int code;
   final Future<Set<String>> Function() _reloadPermissions;
 
   OrderDetail? _detail;
@@ -108,7 +108,7 @@ class OrderDetailController extends AutoRefreshController<int, OrderDetail> {
   void setFacility(int? id) {}
 
   @override
-  int resolveQuery() => _code;
+  int resolveQuery() => code;
 
   @override
   Future<OrderDetail> fetch(int query) async {

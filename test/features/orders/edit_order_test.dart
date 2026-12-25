@@ -156,6 +156,7 @@ void main() {
             bookings: HttpBookingRepository(server.api),
             rooms: HttpRoomSearchRepository(server.api),
             services: HttpServiceRepository(server.api),
+            payments: null,
             openOrder: (_, code) => opened.add(code),
           ),
         ),
